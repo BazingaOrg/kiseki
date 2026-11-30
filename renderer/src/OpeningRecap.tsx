@@ -71,55 +71,6 @@ export const OpeningRecap: React.FC<{
         filter: `blur(${entry * 0.8 * scale}px) brightness(${1 + entry * 0.04})`,
       };
 
-  if (spec.layout === 'grid' && !stacked && clips.length > 1) {
-    const columns = Math.ceil(Math.sqrt(spec.batch_size));
-    const gridWidth = width * 0.74;
-    const gridHeight = height * 0.7;
-    const gap = 18 * scale;
-    const cellWidth = (gridWidth - gap * (columns - 1)) / columns;
-    const cellHeight = (gridHeight - gap * (columns - 1)) / columns;
-    return (
-      <AbsoluteFill style={{backgroundColor: meta.background, justifyContent: 'center', alignItems: 'center', opacity: recapOpacity}}>
-        <div
-          style={{
-            ...motionStyle,
-            width: gridWidth,
-            height: gridHeight,
-            display: 'grid',
-            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-            gridTemplateRows: `repeat(${columns}, minmax(0, 1fr))`,
-            gap,
-          }}
-        >
-          {clips.map((clip) => (
-            <div key={clip.src} style={{display: 'flex', justifyContent: 'center', alignItems: 'center', minWidth: 0, minHeight: 0}}>
-              {variant === 'polaroid' ? (
-                <PolaroidCard
-                  clip={clip}
-                  maxWidth={cellWidth * 0.82}
-                  maxHeight={cellHeight * 0.78}
-                  padding={cellWidth * 0.03}
-                  scale={scale}
-                  rotation={(hashString(clip.src) % 7) - 3}
-                />
-              ) : (
-                <FramedPhoto
-                  key={clip.src}
-                  src={toStatic(clip.src)}
-                  film={clip.film}
-                  maxWidth={cellWidth}
-                  maxHeight={cellHeight}
-                  renderScale={scale}
-                  palette={palette}
-                />
-              )}
-            </div>
-          ))}
-        </div>
-      </AbsoluteFill>
-    );
-  }
-
   const clip = clips[0];
   if (!clip) return null;
 
@@ -187,9 +138,10 @@ export const OpeningRecap: React.FC<{
             const current = item === clip;
             return (
               <FilmImg
-                key={item.src}
+                key={`${item.src}-${item.start}`}
                 src={toStatic(item.src)}
                 film={item.film}
+                grain="none"
                 style={{
                   display: 'block',
                   height: stripHeight * 0.72,
@@ -213,6 +165,7 @@ export const OpeningRecap: React.FC<{
         <FramedPhoto
           key={clip.src}
           src={toStatic(clip.src)}
+          film={clip.film}
           maxWidth={meta.width * photoScale}
           maxHeight={meta.height * photoScale}
           renderScale={scale}

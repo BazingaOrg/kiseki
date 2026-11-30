@@ -95,17 +95,11 @@ def plan_photo_cuts(
         first_lower = max(start_offset + gap, not_before)
         cap = _last_cap(duration, gap, not_after, head_offset, n_photos)
         chosen = _fallback(need, duration, head_offset, n_photos, first_lower, gap, cap, scores, times)
-    quantized = _quantize([time for time, _score in chosen], fps, duration)
-    by_time = {time: score for time, score in chosen}
-    cuts = []
-    for time in quantized:
-        score = by_time.get(time, 0.0)
-        if score == 0.0:
-            nearest = min(by_time, key=lambda item: abs(item - time), default=None)
-            if nearest is not None and abs(nearest - time) <= 1 / max(fps, 1):
-                score = by_time[nearest]
-        cuts.append(PhotoCut(time=time, score=score, hard=score >= HARD_CUT_SCORE))
-    return cuts
+    quantized = _quantize(chosen, fps, duration, start_offset=start_offset)
+    return [
+        PhotoCut(time=time, score=score, hard=score >= HARD_CUT_SCORE)
+        for time, score in quantized
+    ]
 
 
 def _beat_interval(times: list[float]) -> float:
@@ -209,17 +203,17 @@ def _search(times, scores, need, start, duration, first_lower, cap, min_gap, tar
     lyric_adjustments = [_lyric_adjust(time, lines) for time, _score in cands]
     dp = [[_NEG] * count for _ in range(need)]
     prev = [[-1] * count for _ in range(need)]
+    latest0 = _latest(index_in_plan=0, need=need, duration=duration, min_gap=min_gap, cap=cap)
     for index, (time, score) in enumerate(cands):
-        latest = _latest(index_in_plan=0, need=need, duration=duration, min_gap=min_gap, cap=cap)
-        if time > latest + 1e-9:
-            continue
+        if time > latest0 + 1e-9:
+            break
         dp[0][index] = _value(score, time, time - start, ideals[0], target, lyric_adjustments[index])
     for placed in range(1, need):
+        latest = _latest(placed, need, duration, min_gap, cap)
         for index in range(count):
             time, score = cands[index]
-            latest = _latest(placed, need, duration, min_gap, cap)
             if time > latest + 1e-9:
-                continue
+                break
             best = _NEG
             best_from = -1
             for earlier in range(index):
@@ -227,7 +221,7 @@ def _search(times, scores, need, start, duration, first_lower, cap, min_gap, tar
                     continue
                 gap = time - cands[earlier][0]
                 if gap + 1e-9 < min_gap:
-                    continue
+                    break
                 value = dp[placed - 1][earlier] + _value(score, time, gap, ideals[placed], target, lyric_adjustments[index])
                 if value > best:
                     best = value
@@ -235,7 +229,14 @@ def _search(times, scores, need, start, duration, first_lower, cap, min_gap, tar
             dp[placed][index] = best
             prev[placed][index] = best_from
     end_row = need - 1
-    best_index = max(range(count), key=lambda item: dp[end_row][item])
+    best_index = max(
+        range(count),
+        key=lambda item: (
+            dp[end_row][item] - 1.2 * _gap_cost(duration - cands[item][0], target)
+            if dp[end_row][item] > _NEG / 2
+            else _NEG
+        ),
+    )
     if dp[end_row][best_index] <= _NEG / 2:
         return None
     chosen = []
@@ -268,18 +269,25 @@ def _fallback(need, duration, head_offset, n_photos, first_lower, min_gap, cap, 
     return points
 
 
-def _quantize(times: list[float], fps: int, duration: float) -> list[float]:
+def _quantize(
+    points: list[tuple[float, float]],
+    fps: int,
+    duration: float,
+    *,
+    start_offset: float = 0.0,
+) -> list[tuple[float, float]]:
     if fps <= 0:
-        return times
+        return points
     frame = 1 / fps
-    quantized = []
-    previous = 0.0
-    for time in times:
+    meta_duration = round(duration, 3)
+    quantized: list[tuple[float, float]] = []
+    previous = start_offset
+    for time, score in points:
         snapped = round(time * fps) / fps
         if snapped <= previous:
             snapped = round((previous + frame) * fps) / fps
-        if snapped >= duration:
+        if snapped >= duration or round(snapped, 3) >= meta_duration:
             break
-        quantized.append(snapped)
+        quantized.append((snapped, score))
         previous = snapped
     return quantized

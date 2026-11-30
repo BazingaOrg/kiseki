@@ -68,6 +68,12 @@ export const runWeb = async (folder = null, {openBrowser = true, runtime = sourc
   term.detail(folder ? `已锁定素材夹: ${root}` : `浏览起点: ${root}(用户主目录)`);
   term.detail('按 Ctrl+C 结束');
   if (shouldOpenWebBrowser(openBrowser)) tryOpenBrowser(url);
-  if (process.env.KISEKI_DESKTOP === '1') fs.writeSync(1, `KISEKI_READY ${url}\n`);
+  if (process.env.KISEKI_DESKTOP === '1') {
+    fs.writeSync(1, `KISEKI_READY ${url}\n`);
+    process.stdin.resume();
+    process.stdin.once('end', () => {
+      void service.shutdown().finally(() => process.exit(0));
+    });
+  }
   return service.server;
 };

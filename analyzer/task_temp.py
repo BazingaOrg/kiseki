@@ -10,20 +10,18 @@ from typing import Iterator
 
 
 def _environment_temp_root() -> Path | None:
-    """返回已验证的任务根；未设置环境变量时保持系统临时目录行为。"""
-    for variable in ("KISEKI_LEASE_TASK_ROOT", "TMPDIR"):
-        raw = os.environ.get(variable)
-        if not raw:
-            continue
-        configured = Path(raw)
-        try:
-            root = configured.resolve(strict=True)
-        except OSError as exc:
-            raise RuntimeError(f"{variable} 不是可用的任务临时目录: {configured}") from exc
-        if not root.is_dir() or configured.is_symlink():
-            raise RuntimeError(f"{variable} 不是目录或包含符号链接: {configured}")
-        return root
-    return None
+    """返回已验证的租约任务根；未设置 KISEKI_LEASE_TASK_ROOT 时交由系统 TMPDIR 默认处理。"""
+    raw = os.environ.get("KISEKI_LEASE_TASK_ROOT")
+    if not raw:
+        return None
+    configured = Path(raw)
+    try:
+        root = configured.resolve(strict=True)
+    except OSError as exc:
+        raise RuntimeError(f"KISEKI_LEASE_TASK_ROOT 不是可用的任务临时目录: {configured}") from exc
+    if not root.is_dir() or configured.is_symlink():
+        raise RuntimeError(f"KISEKI_LEASE_TASK_ROOT 不是目录或包含符号链接: {configured}")
+    return root
 
 
 @contextmanager

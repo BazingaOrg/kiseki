@@ -3,15 +3,23 @@ import {Img, cancelRender, continueRender, delayRender, random, useCurrentFrame}
 import {develop, effectiveStrength, getRoll, grainOverlay, grainScale} from '../../film/src/index.mjs';
 import type {PhotoFilm} from './types';
 
-export type GrainMode = 'baked' | 'live';
+export type GrainMode = 'baked' | 'live' | 'none';
 
 const GRAIN_TILE = 384;
 const GRAIN_VARIANTS = 6;
+const MAX_DEVELOPED = 32;
 
 type Developed = {url: string; width: number; height: number};
 
 const developed = new Map<string, Promise<Developed>>();
 const grainTiles = new Map<string, string[]>();
+
+const bucketLimit = (raw: number) => {
+  if (!Number.isFinite(raw) || raw <= 0) return 2048;
+  if (raw <= 512) return 512;
+  if (raw <= 1024) return 1024;
+  return Math.ceil(raw / 512) * 512;
+};
 
 const loadImage = (src: string) =>
   new Promise<HTMLImageElement>((resolve, reject) => {
@@ -53,11 +61,24 @@ const developToUrl = async (src: string, film: PhotoFilm, limit: number, grain: 
 };
 
 const developedUrl = (src: string, film: PhotoFilm, limit: number, grain: boolean) => {
-  const key = JSON.stringify([src, film, Math.round(limit), grain]);
+  const key = JSON.stringify([src, film, limit, grain]);
   let pending = developed.get(key);
-  if (!pending) {
-    pending = developToUrl(src, film, limit, grain);
+  if (pending) {
+    developed.delete(key);
     developed.set(key, pending);
+    return pending;
+  }
+  pending = developToUrl(src, film, limit, grain).catch((error) => {
+    if (developed.get(key) === pending) developed.delete(key);
+    throw error;
+  });
+  developed.set(key, pending);
+  while (developed.size > MAX_DEVELOPED) {
+    const oldestKey = developed.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = developed.get(oldestKey);
+    developed.delete(oldestKey);
+    evicted?.then((item) => URL.revokeObjectURL(item.url)).catch(() => {});
   }
   return pending;
 };
@@ -72,7 +93,7 @@ const grainTileUrls = (film: PhotoFilm, photoHeight: number) => {
   const roll = getRoll(film.roll)!;
   const scale = grainScale(photoHeight, roll.effects.grainSize);
   const amount = grainAmount(film);
-  const key = JSON.stringify([roll.id, amount, scale, film.seed]);
+  const key = JSON.stringify([roll.id, Math.round(amount * 1000), Math.round(scale * 100)]);
   const cached = grainTiles.get(key);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
@@ -83,7 +104,7 @@ const grainTileUrls = (film: PhotoFilm, photoHeight: number) => {
     const tile = grainOverlay(GRAIN_TILE, GRAIN_TILE, {
       amount,
       color: roll.effects.grainColor,
-      seed: film.seed + index * 101,
+      seed: 17 + index * 101,
       scale,
     });
     const pixels = context.createImageData(GRAIN_TILE, GRAIN_TILE);
@@ -96,29 +117,46 @@ const grainTileUrls = (film: PhotoFilm, photoHeight: number) => {
 };
 
 export const useFilmImage = (src: string, film: PhotoFilm | null | undefined, limit: number, grain: GrainMode) => {
-  const [image, setImage] = React.useState<Developed | null>(null);
-  const filmKey = film ? JSON.stringify(film) : '';
+  const active = Boolean(film && film.strength > 0);
+  const [image, setImage] = React.useState<{key: string; value: Developed} | null>(null);
+  const requestKey = active ? JSON.stringify([src, film, limit, grain === 'baked']) : '';
+  const handleRef = React.useRef<number | null>(null);
+
   React.useLayoutEffect(() => {
-    if (!film) {
+    if (!active || !film) {
       setImage(null);
       return;
     }
+    if (image?.key === requestKey) return;
     const handle = delayRender(`冲洗胶片 ${src}`);
-    let pending = true;
-    const release = () => {
-      if (!pending) return;
-      pending = false;
-      continueRender(handle);
-    };
+    handleRef.current = handle;
+    let cancelled = false;
     developedUrl(src, film, limit, grain === 'baked')
       .then((next) => {
-        if (pending) setImage(next);
-        release();
+        if (cancelled) return;
+        setImage({key: requestKey, value: next});
       })
-      .catch((error) => cancelRender(error));
-    return release;
-  }, [src, filmKey, limit, grain]);
-  return image;
+      .catch((error) => {
+        if (!cancelled) cancelRender(error);
+      });
+    return () => {
+      cancelled = true;
+      if (handleRef.current === handle) {
+        handleRef.current = null;
+        continueRender(handle);
+      }
+    };
+  }, [active, src, requestKey, limit, grain]);
+
+  React.useLayoutEffect(() => {
+    if (image?.key === requestKey && handleRef.current !== null) {
+      const handle = handleRef.current;
+      handleRef.current = null;
+      continueRender(handle);
+    }
+  }, [image, requestKey]);
+
+  return image?.key === requestKey ? image.value : null;
 };
 
 const displayHeight = (image: Developed, style: React.CSSProperties) => {
@@ -157,15 +195,17 @@ export const FilmImg: React.FC<{
   style: React.CSSProperties;
   wrapperStyle?: React.CSSProperties;
 }> = ({src, film, grain = 'live', style, wrapperStyle}) => {
-  const limit = Math.ceil(Math.max(Number(style.maxWidth) || 0, Number(style.maxHeight) || 0, Number(style.height) || 0) * 1.5) || 2048;
-  const image = useFilmImage(src, film, limit, grain);
-  if (!film) return <Img src={src} style={style} />;
+  const rawLimit = Math.ceil(Math.max(Number(style.maxWidth) || 0, Number(style.maxHeight) || 0, Number(style.height) || 0) * 1.5);
+  const limit = bucketLimit(rawLimit);
+  const activeFilm = film && film.strength > 0 ? film : null;
+  const image = useFilmImage(src, activeFilm, limit, grain);
+  if (!activeFilm) return <Img src={src} style={style} />;
   if (!image) return null;
   if (grain !== 'live') return <Img src={image.url} style={style} />;
   return (
     <span style={{position: 'relative', display: 'inline-flex', ...wrapperStyle}}>
       <Img src={image.url} style={style} />
-      <FilmGrain film={film} photoHeight={displayHeight(image, style)} />
+      <FilmGrain film={activeFilm} photoHeight={displayHeight(image, style)} />
     </span>
   );
 };

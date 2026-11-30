@@ -21,35 +21,74 @@ const smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-const blur1d = (src, w, h, radius, horizontal) => {
-  const out = new Float32Array(src.length);
-  const n = 2 * radius + 1;
-  const len = horizontal ? w : h;
-  const lines = horizontal ? h : w;
-  for (let line = 0; line < lines; line++) {
-    for (let c = 0; c < 3; c++) {
-      const at = (i) => {
-        const k = Math.min(len - 1, Math.max(0, i));
-        return src[(horizontal ? line * w + k : k * w + line) * 3 + c];
-      };
-      let sum = 0;
-      for (let i = -radius; i <= radius; i++) sum += at(i);
-      for (let i = 0; i < len; i++) {
-        out[(horizontal ? line * w + i : i * w + line) * 3 + c] = sum / n;
-        sum += at(i + radius + 1) - at(i - radius);
+const blur1d = (src, out, w, h, radius, horizontal) => {
+  const invN = 1 / (2 * radius + 1);
+  if (horizontal) {
+    for (let y = 0; y < h; y++) {
+      const row = y * w * 3;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = -radius; i <= radius; i++) {
+        const k = i < 0 ? 0 : i >= w ? w - 1 : i;
+        const o = row + k * 3;
+        r += src[o];
+        g += src[o + 1];
+        b += src[o + 2];
+      }
+      for (let x = 0; x < w; x++) {
+        const o = row + x * 3;
+        out[o] = r * invN;
+        out[o + 1] = g * invN;
+        out[o + 2] = b * invN;
+        const addX = x + radius + 1 < w ? x + radius + 1 : w - 1;
+        const subX = x - radius > 0 ? x - radius : 0;
+        const ao = row + addX * 3;
+        const so = row + subX * 3;
+        r += src[ao] - src[so];
+        g += src[ao + 1] - src[so + 1];
+        b += src[ao + 2] - src[so + 2];
+      }
+    }
+  } else {
+    const stride = w * 3;
+    for (let x = 0; x < w; x++) {
+      const col = x * 3;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = -radius; i <= radius; i++) {
+        const k = i < 0 ? 0 : i >= h ? h - 1 : i;
+        const o = k * stride + col;
+        r += src[o];
+        g += src[o + 1];
+        b += src[o + 2];
+      }
+      for (let y = 0; y < h; y++) {
+        const o = y * stride + col;
+        out[o] = r * invN;
+        out[o + 1] = g * invN;
+        out[o + 2] = b * invN;
+        const addY = y + radius + 1 < h ? y + radius + 1 : h - 1;
+        const subY = y - radius > 0 ? y - radius : 0;
+        const ao = addY * stride + col;
+        const so = subY * stride + col;
+        r += src[ao] - src[so];
+        g += src[ao + 1] - src[so + 1];
+        b += src[ao + 2] - src[so + 2];
       }
     }
   }
-  return out;
 };
 
 const gaussianish = (src, w, h, radius) => {
-  let buf = src;
+  const a = new Float32Array(src);
+  const b = new Float32Array(src.length);
   for (let pass = 0; pass < 3; pass++) {
-    buf = blur1d(buf, w, h, radius, true);
-    buf = blur1d(buf, w, h, radius, false);
+    blur1d(a, b, w, h, radius, true);
+    blur1d(b, a, w, h, radius, false);
   }
-  return buf;
+  return a;
 };
 
 const highlightGlow = (graded, W, H) => {
@@ -147,8 +186,10 @@ export const develop = (image, {roll: rollId, strength = 1, sourceLook = null, g
   const gp = [0, 0, 0];
   const c = [0, 0, 0];
   const data = out.data;
+  const hasRadial = vignette > 0 || flash > 0;
   for (let y = 0; y < H; y++) {
     const v = (y + 0.5) / H - 0.5;
+    const v2 = v * v;
     for (let x = 0; x < W; x++) {
       const j = (y * W + x) * 3;
       c[0] = graded[j];
@@ -162,14 +203,16 @@ export const develop = (image, {roll: rollId, strength = 1, sourceLook = null, g
           c[k] = 1 - (1 - c[k]) * (1 - h) + gp[k] * bloom * 0.6;
         }
       }
-      const u = ((x + 0.5) / W - 0.5) * ax;
-      const d = Math.hypot(u, v) / diag;
-      let mul = 1 - vignette * 0.75 * smoothstep(0.3, 1.05, d);
-      if (flash > 0) mul *= 1 - flash * 0.3 * smoothstep(0.45, 1, d);
-      const lift = flash > 0 ? flash * 0.9 * (1 - smoothstep(0, 0.8, d)) : 0;
-      for (let k = 0; k < 3; k++) {
-        const v = c[k] * mul;
-        c[k] = v + lift * v * (1 - v);
+      if (hasRadial) {
+        const u = ((x + 0.5) / W - 0.5) * ax;
+        const d = Math.sqrt(u * u + v2) / diag;
+        let mul = 1 - vignette * 0.75 * smoothstep(0.3, 1.05, d);
+        if (flash > 0) mul *= 1 - flash * 0.3 * smoothstep(0.45, 1, d);
+        const lift = flash > 0 ? flash * 0.9 * (1 - smoothstep(0, 0.8, d)) : 0;
+        for (let k = 0; k < 3; k++) {
+          const val = c[k] * mul;
+          c[k] = val + lift * val * (1 - val);
+        }
       }
       if (grainAmount > 0) {
         const n = grainSample(x, y, scale, seed);

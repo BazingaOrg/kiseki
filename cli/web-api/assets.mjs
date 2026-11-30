@@ -528,11 +528,6 @@ const undoAssetDeleteCore = ({folder, undoId, isJobRunning, retainRecord = false
   try { entries = preflightRestore(restoreRecord); } catch (error) {
     throw recoveryFailure(record, '回收记录或目标路径已变化', error);
   }
-  for (const change of changes) {
-    // Rename files remain in the project under their new names; only deleted files
-    // and derived metadata are stored in the operation directory.
-    if (!entries.find((entry) => entry.change === change)?.move) continue;
-  }
   if (record.filmRename) {
     try { assertRenameFilm(folder, record.filmRename.after); }
     catch (error) { throw recoveryFailure(record, '胶片设置已变化，恢复前请核对设置', error); }

@@ -30,7 +30,7 @@ import type {PhotoClip, Timeline, VisualClip} from './types';
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
 const isPhotoClip = (clip: VisualClip | undefined): clip is PhotoClip =>
-  clip !== undefined && clip.kind !== 'chapter' && 'src' in clip && typeof clip.src === 'string';
+  clip !== undefined && clip.kind !== 'chapter' && (!('kind' in clip) || clip.kind === undefined || clip.kind === 'photo') && 'src' in clip && typeof clip.src === 'string';
 
 const isChapterClip = (clip: VisualClip | undefined): clip is Extract<VisualClip, {kind: 'chapter'}> =>
   clip?.kind === 'chapter';
@@ -78,8 +78,8 @@ export const PolaroidWall: React.FC<Timeline> = ({meta, photos, subtitles}) => {
   });
 
   // 收尾:音频淡出与画面淡白,与 Diary 同款
-  const audioFadeStart = Math.max(0, durationInFrames - Math.round(1.5 * fps));
-  const whiteFadeStart = Math.max(0, durationInFrames - Math.round(2.5 * fps));
+  const audioFadeStart = Math.max(0, durationInFrames - Math.round(ANIMATION.audioFadeDuration * fps));
+  const whiteFadeStart = Math.max(0, durationInFrames - Math.round(ANIMATION.whiteFadeDuration * fps));
   const whiteFade = interpolate(frame, [whiteFadeStart, durationInFrames - 1], [0, 1], clamp);
   const photoClips = visualClips.filter(isPhotoClip);
   const introEnabled = meta.branding?.intro !== false;

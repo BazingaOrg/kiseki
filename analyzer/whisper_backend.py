@@ -17,6 +17,7 @@ import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import term
 
@@ -112,7 +113,7 @@ def _make_download_progress():
     return _download_progress_tqdm
 
 
-def _download_model(backend: str, model: str) -> Path:
+def _download_model(backend: str, model: str, endpoint: str | None = None) -> Path:
     """把模型下到配置的 models 约定目录,之后可完全离线.
 
     用 snapshot_download 的 local_dir + 自定义 tqdm:失败残留 .incomplete 文件,
@@ -121,11 +122,13 @@ def _download_model(backend: str, model: str) -> Path:
     from huggingface_hub import snapshot_download
 
     target = _model_convention_dir(backend, model)
-    snapshot_download(
-        _model_repo_id(backend, model),
-        local_dir=str(target),
-        tqdm_class=_make_download_progress(),
-    )
+    kwargs: dict[str, Any] = {
+        "local_dir": str(target),
+        "tqdm_class": _make_download_progress(),
+    }
+    if endpoint:
+        kwargs["endpoint"] = endpoint
+    snapshot_download(_model_repo_id(backend, model), **kwargs)
     return target
 
 
@@ -146,7 +149,7 @@ PHRASE_GAP_SECONDS = 0.3
 # 乐句起点特征:大写开头的词(Whisper 按句首大写;[A-Z][a-z] 排除恒大写的 "I")
 _PHRASE_START_RE = re.compile(r"^[A-Z][a-z]")
 # 乐句终点特征:标点收尾
-_PHRASE_END_RE = re.compile(r"[.!?,;、。!?,]$")
+_PHRASE_END_RE = re.compile(r"[.!?,;、。！？，]$")
 
 _CJK_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿]")
 
@@ -202,21 +205,25 @@ def _split_segment(
     return lines or [Segment(text, start, end, confidence)]
 
 
-def ensure_hf_reachable(timeout: float = 3.0) -> None:
-    """模型站点连通性检测:优先国内镜像,用户已设置 HF_ENDPOINT 时不改。"""
-    if os.environ.get("HF_ENDPOINT"):
-        return
+def ensure_hf_reachable(timeout: float = 3.0) -> str | None:
+    """模型站点连通性检测:优先国内镜像,用户已设置 HF_ENDPOINT 时不改。返回选定 endpoint。"""
+    configured = os.environ.get("HF_ENDPOINT")
+    if configured:
+        return configured
     for endpoint in ("https://hf-mirror.com", "https://huggingface.co"):
         try:
             req = urllib.request.Request(endpoint, method="HEAD")
-            urllib.request.urlopen(req, timeout=timeout)
+            with urllib.request.urlopen(req, timeout=timeout):
+                pass
         except Exception:
             continue
         if endpoint != "https://huggingface.co":
             os.environ["HF_ENDPOINT"] = endpoint
-        return
+            return endpoint
+        return None
     os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
     term.warn("模型站点暂时连不上，已改用镜像 hf-mirror.com")
+    return "https://hf-mirror.com"
 
 
 def _pick_backend() -> tuple[str, str]:
@@ -242,6 +249,9 @@ def _confidence(avg_logprob: float) -> float:
     return round(min(1.0, max(0.0, math.exp(avg_logprob))), 3)
 
 
+_FASTER_WHISPER_CACHE: dict[tuple[str, str, str], Any] = {}
+
+
 def transcribe(audio: Path) -> tuple[str, list[Segment], str]:
     """统一转写接口。返回 (language, segments, backend_desc)。
 
@@ -257,7 +267,7 @@ def transcribe(audio: Path) -> tuple[str, list[Segment], str]:
     # faster-whisper:CTranslate2 格式目录)
     local_dir = _local_model_dir(backend, model)
     if local_dir is None:
-        ensure_hf_reachable()
+        endpoint = ensure_hf_reachable()
         approx = _DOWNLOAD_SIZE_HINTS.get(model, "数百 MB")
         term.info(
             f"模型 {model} 本机未缓存,首次识别将自动下载(约 {approx});"
@@ -265,7 +275,7 @@ def transcribe(audio: Path) -> tuple[str, list[Segment], str]:
         )
         term.start("下载模型")
         try:
-            local_dir = _download_model(backend, model)
+            local_dir = _download_model(backend, model, endpoint=endpoint)
         except Exception:
             term.error(
                 "模型下载失败:网络暂时连不上、磁盘空间不足或镜像不可用;"
@@ -302,11 +312,14 @@ def transcribe(audio: Path) -> tuple[str, list[Segment], str]:
 
     from faster_whisper import WhisperModel
 
-    wm = WhisperModel(
-        str(local_dir) if local_dir else model,
-        device="cuda" if backend == "cuda" else "cpu",
-        compute_type="float16" if backend == "cuda" else "int8",
-    )
+    model_arg = str(local_dir) if local_dir else model
+    device = "cuda" if backend == "cuda" else "cpu"
+    compute_type = "float16" if backend == "cuda" else "int8"
+    cache_key = (model_arg, device, compute_type)
+    wm = _FASTER_WHISPER_CACHE.get(cache_key)
+    if wm is None:
+        wm = WhisperModel(model_arg, device=device, compute_type=compute_type)
+        _FASTER_WHISPER_CACHE[cache_key] = wm
     raw_segments, info = wm.transcribe(str(audio), word_timestamps=True)
     segments = [
         line

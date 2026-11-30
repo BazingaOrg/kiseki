@@ -21,7 +21,9 @@ if not exist web\dist\index.html (
 )
 where uv >nul 2>nul
 if not errorlevel 1 (
-  call uv sync --project analyzer --group dev
+  if not exist analyzer\.venv\ (
+    call uv sync --project analyzer --no-dev
+  )
 )
 echo 关闭这个窗口就会停止工作台。
 node cli\kiseki.mjs web

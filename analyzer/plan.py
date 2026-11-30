@@ -152,6 +152,8 @@ def _signature_is_in_folder(value: object, folder: Path) -> bool:
         return False
     if value == "":
         return True
+    if Path(value).is_absolute():
+        return False
     candidate = (folder / value).resolve()
     return (
         value.lower().endswith(".svg")
@@ -184,7 +186,7 @@ CONFIG_SCHEMA = {
     "demucs": ("布尔值 true/false", lambda v, _folder: isinstance(v, bool)),
     "intro": ("布尔值 true/false", lambda v, _folder: isinstance(v, bool)),
     "opening_recap": ("布尔值 true/false", lambda v, _folder: isinstance(v, bool)),
-    "outro_text": ("不含换行符的字符串", lambda v, _folder: isinstance(v, str) and "\n" not in v),
+    "outro_text": ("不含换行符的字符串", lambda v, _folder: isinstance(v, str) and "\n" not in v and "\r" not in v),
     "signature": ("空字符串,或以 .svg 结尾且存在于素材夹内的相对路径", _signature_is_in_folder),
 }
 
@@ -277,7 +279,7 @@ def ordered_photos(folder: Path, stamps_out: dict[Path, str | None] | None = Non
     photos = sorted(
         p
         for p in folder.iterdir()
-        if p.suffix.lower() in IMAGE_EXTS and _is_valid_image(p)
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTS and _is_valid_image(p)
     )
     if not photos:
         term.error(f"{folder} 中没有图片(支持 {'/'.join(sorted(IMAGE_EXTS))})")
@@ -436,7 +438,7 @@ def _insert_chapters(clips: list[dict], photos: list[Path], beats: list[float], 
                 raise SystemExit(1)
             start, end = small
         cards.append({"kind": "chapter", "text": f"{month}月{day_num}日 · 第{ordinal}天 {CHAPTER_SYMBOLS[(ordinal - 1) % len(CHAPTER_SYMBOLS)]}", "start": round(start, 3), "end": round(end, 3)})
-    merged = sorted([*clips, *cards], key=lambda clip: (clip["start"], clip.get("kind") == "chapter"))
+    merged = sorted([*clips, *cards], key=lambda clip: (clip["start"], clip.get("kind") != "chapter"))
     return merged, {"enabled": bool(cards), "day_count": len(day_number), "card_count": len(cards)}
 
 
@@ -571,7 +573,7 @@ def build_timeline(folder: Path, beats: dict, lyrics: list[dict], cfg: dict,
             transition = dict(later_transition)
         clips.append({
             "kind": "photo",
-            "src": f"./{p.relative_to(folder)}",
+            "src": f"./{p.relative_to(folder).as_posix()}",
             "start": round(bounds[i], 3),
             "end": round(bounds[i + 1], 3),
             "transition": transition,
@@ -591,10 +593,11 @@ def build_timeline(folder: Path, beats: dict, lyrics: list[dict], cfg: dict,
     if "signature" in explicit_branding:
         branding["signature"] = cfg["signature"]
 
+    meta_duration = round(duration, 3)
     meta = {
         "version": 1,
         "audio": f"./{beats['audio']}",
-        "duration": round(duration, 3),
+        "duration": meta_duration,
         "width": cfg["width"],
         "height": cfg["height"],
         "fps": cfg["fps"],
@@ -604,7 +607,7 @@ def build_timeline(folder: Path, beats: dict, lyrics: list[dict], cfg: dict,
             "mode": trim_mode,
             "applied": duration < full_duration,
             "full_duration": round(full_duration, 3),
-            "trimmed_duration": round(duration, 3),
+            "trimmed_duration": meta_duration,
         },
         "chapters": chapter_meta,
     }
@@ -615,25 +618,30 @@ def build_timeline(folder: Path, beats: dict, lyrics: list[dict], cfg: dict,
     if input_hash:
         meta["input_hash"] = input_hash
 
-    # 歌长图少裁剪时,落在截断点之后的歌词行必须过滤、跨过截断点的行把 end
-    # 收敛到 duration——否则 timeline 校验(subtitles.end <= meta.duration)会
-    # 拒绝整份时间线,渲染端也本就不该有超出最后一帧的字幕。
-    if duration < full_duration and lyrics:
-        kept_lyrics = [
-            {**line, "end": min(line["end"], duration)}
-            for line in lyrics
-            if line["start"] < duration
-        ]
+    # 无论是否裁剪,都将歌词行钳制到 [0, meta_duration] 并过滤无效/零长行,
+    # 避免 Whisper 尾部越界或舍入差异导致 timeline 校验拒绝整份时间线。
+    if lyrics:
+        kept_lyrics = []
+        for line in lyrics:
+            start = max(0.0, float(line["start"]))
+            end = min(float(line["end"]), meta_duration)
+            if start < meta_duration and end > start:
+                kept_lyrics.append({**line, "start": round(start, 3), "end": round(end, 3)})
         dropped = len(lyrics) - len(kept_lyrics)
-        if dropped:
+        if dropped and duration < full_duration:
             term.info(f"歌词: 裁剪到 {duration:.1f}s,过滤 {dropped} 行超出部分的歌词")
         lyrics = kept_lyrics
+
+    raw_bpm = beats.get("bpm")
+    beats_out: dict = {"downbeats": beats["downbeats"]}
+    if isinstance(raw_bpm, (int, float)) and not isinstance(raw_bpm, bool) and math.isfinite(raw_bpm) and raw_bpm > 0:
+        beats_out["bpm"] = raw_bpm
 
     result = {
         "meta": meta,
         "photos": clips,
         "subtitles": lyrics,
-        "beats": {"bpm": beats["bpm"], "downbeats": beats["downbeats"]},
+        "beats": beats_out,
     }
     result["meta"]["plan_checksum"] = _content_checksum(result)
     return result
@@ -661,7 +669,10 @@ def main(argv: list[str] | None = None) -> int:
     if out.is_file():
         try:
             existing = json.loads(out.read_text(encoding="utf-8"))
-        except Exception:
+        except json.JSONDecodeError as exc:
+            term.error(f"现有 timeline.json 不是合法 JSON，为避免覆盖手改内容已停止: {out} ({exc})")
+            return 1
+        except OSError:
             existing = None
 
     # 素材是否与现有 timeline.json 匹配(input_hash 相同,即"这份文件是不是

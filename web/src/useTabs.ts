@@ -21,8 +21,6 @@ interface UseTabsOptions<T extends string> {
 /** A small controlled, horizontal tab primitive. It owns focus order, never selection state. */
 export const useTabs = <T extends string>({values, value, onValueChange, idPrefix}: UseTabsOptions<T>) => {
   const tabs = useRef(new Map<T, HTMLButtonElement>());
-  const tabId = (item: T) => `${idPrefix}-tab-${item}`;
-  const panelId = (item: T) => `${idPrefix}-panel-${item}`;
 
   const select = useCallback((item: T, focus = false) => {
     onValueChange(item);
@@ -34,25 +32,25 @@ export const useTabs = <T extends string>({values, value, onValueChange, idPrefi
       if (node) tabs.current.set(item, node);
       else tabs.current.delete(item);
     },
-    id: tabId(item),
+    id: `${idPrefix}-tab-${item}`,
     role: 'tab' as const,
     tabIndex: value === item ? 0 : -1,
     'aria-selected': value === item,
-    'aria-controls': panelId(item),
+    'aria-controls': `${idPrefix}-panel-${item}`,
     onClick: () => select(item),
     onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
       event.preventDefault();
       select(nextTabValue(values, item, event.key), true);
     },
-  }), [panelId, select, tabId, value, values]);
+  }), [idPrefix, select, value, values]);
 
   const getPanelProps = useCallback((item: T) => ({
-    id: panelId(item),
+    id: `${idPrefix}-panel-${item}`,
     role: 'tabpanel' as const,
-    'aria-labelledby': tabId(item),
+    'aria-labelledby': `${idPrefix}-tab-${item}`,
     hidden: value !== item,
-  }), [panelId, tabId, value]);
+  }), [idPrefix, value]);
 
   return {
     tabListProps: {role: 'tablist' as const, 'aria-orientation': 'horizontal' as const},

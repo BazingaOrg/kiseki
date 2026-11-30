@@ -1,7 +1,8 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {DayStamp} from './DayStamp';
-import {ExifPanel} from './ExifPanel';
+import {ExifPanel, hasDisplayableExif} from './ExifPanel';
+export {hasDisplayableExif};
 import {FramedPhoto} from './FramedPhoto';
 import {PhotoCaption} from './PhotoCaption';
 import {Signature, getSignatureDisplayWidth, type SignatureData} from './Signature';
@@ -17,9 +18,6 @@ import type {PhotoClip} from './types';
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
 const toStatic = (src: string) => staticFile(src.replace(/^\.\//, ''));
-
-export const hasDisplayableExif = (exif: PhotoClip['exif']): boolean =>
-  Boolean(exif && (exif.camera || exif.lens || exif.params?.length || exif.datetime));
 
 /**
  * 单页照片:画布背景 + 居中安全框 + 中性展陈光影。

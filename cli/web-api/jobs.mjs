@@ -522,44 +522,42 @@ export const createJobManager =({
     return true;
   };
 
-  const snapshotLiveness = (job, executor) => {
+  const parseLiveProcessTable = () => {
+    const table = readProcessTable();
+    if (typeof table !== 'string') return null;
+    const live = new Map();
+    for (const line of table.split('\n')) {
+      const match = /^\s*(\d+)\s+\d+(?:\s+(.*\S))?\s*$/.exec(line);
+      if (match?.[2]) live.set(Number(match[1]), match[2]);
+    }
+    return live;
+  };
+
+  const snapshotLiveness = (job, executor, cachedLive = undefined) => {
     if (platform === 'win32') return executorLivenessImpl(executor, {platform});
     // A missing start identity is never proof that a PID disappeared: both
     // values could be undefined after a failed/partial process-table read.
     if (!executor || !Number.isInteger(executor.pid) || executor.pid <= 0 || typeof executor.start !== 'string' || !executor.start) {
       return 'unknown';
     }
-    const table = readProcessTable();
-    if (typeof table !== 'string') return 'unknown';
-    const live = new Map();
-    for (const line of table.split('\n')) {
-      const match = /^\s*(\d+)\s+\d+(?:\s+(.*\S))?\s*$/.exec(line);
-      if (match?.[2]) live.set(Number(match[1]), match[2]);
-    }
+    const live = cachedLive === undefined ? parseLiveProcessTable() : cachedLive;
+    if (!live) return 'unknown';
     return live.get(executor.pid) === executor.start ? 'alive' : 'dead';
   };
 
   /** True only when direct-child close and every captured identity is absent. */
   const snapshotTreeAbsent = (job) => {
     if (!job.closed || job.snapshotUnknown) return false;
-    return snapshotLiveness(job, job.executor) === 'dead'
-      && (job.descendants ?? []).every((descendant) => snapshotLiveness(job, descendant) === 'dead');
+    const live = platform === 'win32' ? undefined : parseLiveProcessTable();
+    return snapshotLiveness(job, job.executor, live) === 'dead'
+      && (job.descendants ?? []).every((descendant) => snapshotLiveness(job, descendant, live) === 'dead');
   };
 
-  const signalSnapshotTree = (job, signal) => signalExecutorTree(job.executor, job.descendants, signal, {
-    killImpl, platform, liveness: (executor) => snapshotLiveness(job, executor),
-  });
-
-  const signalGroupThenSnapshot = (job, signal) => {
-    const root = snapshotLiveness(job, job.executor);
-    if (root === 'unknown') return false;
-    if (root === 'alive' && !signalExecutorGroupOrRoot(job.executor, signal, {
-      killImpl, platform, liveness: (executor) => snapshotLiveness(job, executor),
-    })) return false;
-    // The group/root signal must happen before this fresh sample, otherwise a
-    // still-running executor can create a detached child between the two.
-    if (!snapshotDescendants(job)) return false;
-    return signalSnapshotTree(job, signal) || snapshotTreeAbsent(job);
+  const signalSnapshotTree = (job, signal) => {
+    const live = platform === 'win32' ? undefined : parseLiveProcessTable();
+    return signalExecutorTree(job.executor, job.descendants, signal, {
+      killImpl, platform, liveness: (executor) => snapshotLiveness(job, executor, live),
+    });
   };
 
   const freezeThenSignal = (job, signal) => {

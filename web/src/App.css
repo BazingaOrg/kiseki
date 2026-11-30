@@ -11,7 +11,7 @@
 }
 
 .hint-error {
-  color: var(--color-text);
+  color: var(--color-status-error);
 }
 
 .note {
@@ -1686,7 +1686,7 @@ button.asset-name { cursor: pointer; transition: color 0.16s ease-out; }
 }
 
 .job-path {
-  color: #0e7490;
+  color: var(--color-accent);
 }
 
 .job-elapsed {
@@ -3396,7 +3396,7 @@ button.asset-name { cursor: pointer; transition: color 0.16s ease-out; }
     display: none;
   }
 
-  .photo-grid {
+  .photo-grid-square {
     grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
     gap: 1rem;
   }

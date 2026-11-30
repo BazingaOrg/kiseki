@@ -362,23 +362,27 @@ export const PhotoGrid = ({project, groups: suppliedGroups, busy = false, captio
       cancelled = true;
       controller.abort();
     };
-  }, [sort, pathKey]);
+  }, [pathKey]);
 
   const activeGroup = groups.find((group) => group.key === open?.groupKey) ?? null;
   const activePaths = activeGroup
     ? sortPhotoPaths(activeGroup.paths, {assetsByPath: new Map(activeGroup.assets?.map((item) => [item.path, item])), sort, shotTimes})
     : [];
   const openIndexRef = useRef(0);
-  if (open && activePaths.includes(open.path)) openIndexRef.current = openPhotoIndex(activePaths, open.path);
   const resolvedOpen = resolveOpenPhoto({
     open,
     groupKey: activeGroup?.key ?? null,
     paths: activePaths,
     lastIndex: openIndexRef.current,
   });
-  if ((open?.path ?? null) !== (resolvedOpen?.path ?? null) || (open?.groupKey ?? null) !== (resolvedOpen?.groupKey ?? null)) {
-    setOpen(resolvedOpen);
-  }
+  useEffect(() => {
+    if (open && activePaths.includes(open.path)) {
+      openIndexRef.current = openPhotoIndex(activePaths, open.path);
+    }
+    if ((open?.path ?? null) !== (resolvedOpen?.path ?? null) || (open?.groupKey ?? null) !== (resolvedOpen?.groupKey ?? null)) {
+      setOpen(resolvedOpen);
+    }
+  }, [activePaths, open, resolvedOpen]);
   const openAsset = activeGroup?.assets?.find((item) => item.path === resolvedOpen?.path);
   const unavailableCaptionReason = onCaption && !captionEnabled
     ? captionBlockedReason ?? '图片旁白尚未配置。'
@@ -406,7 +410,6 @@ export const PhotoGrid = ({project, groups: suppliedGroups, busy = false, captio
             <button
               type="button"
               className="photo-sort-button photo-sort-button-active"
-              aria-pressed="true"
               aria-label={`照片排序：${PHOTO_SORT_LABELS[sort]}，点击切换为${PHOTO_SORT_LABELS[togglePhotoSort(sort)]}`}
               title={`点击切换为${PHOTO_SORT_LABELS[togglePhotoSort(sort)]}`}
               onClick={() => chooseSort(togglePhotoSort(sort))}

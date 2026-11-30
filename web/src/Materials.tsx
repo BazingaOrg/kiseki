@@ -84,7 +84,7 @@ const AudioFetch = ({project, job, isActive, busy, onStart, onReset}: FetchProps
     return (
       <JobPanel
         verb="下载"
-        context={job.status === 'running' ? <>《{title}》 · {artist}</> : undefined}
+        context={job.status === 'running' && (title || artist) ? <>《{title}》 · {artist}</> : undefined}
         status={job.status}
         events={job.events}
         error={job.error}
@@ -604,7 +604,7 @@ const MusicPanel = ({
             />
           )}
           {activeKind === 'lyrics' && job.status !== 'idle' ? (
-            <JobPanel verb="识别" status={job.status} events={job.events} error={job.error} onCancel={job.cancel} onReset={onReset} resetLabel="收起" />
+            <JobPanel verb="识别" status={job.status} events={job.events} error={job.error} onCancel={job.cancel} onReset={onReset} resetLabel="收起" note="第一次识别要先下载 whisper 模型（几百 MB）。模型下载期间不会显示百分比，完成后会自动继续。" />
           ) : lyricsAssets.state === 'ambiguous' ? null : lyricLines > 0 ? (
             <Lyrics lyrics={project.lyrics!} currentTime={state.currentTime} onSeek={seekTo} mode={lyricsMode} />
           ) : (

@@ -9,6 +9,14 @@ import path from 'node:path';
 
 const isInside = (root, target) => target === root || target.startsWith(root + path.sep);
 
+const isSymlink = (target) => {
+  try {
+    return fs.lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 const existingAncestor = (absolute) => {
   let current = path.resolve(absolute);
   const missing = [];
@@ -20,6 +28,7 @@ const existingAncestor = (absolute) => {
         return null;
       }
     }
+    if (isSymlink(current)) return null;
     missing.push(path.basename(current));
     current = path.dirname(current);
   }

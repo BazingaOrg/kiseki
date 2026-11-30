@@ -396,7 +396,7 @@ export const runCommandFromArgv = async (
     for (const [key, value] of Object.entries(originalEnv)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
-    if (!task.inherited && !createTaskLeaseManager().release(task.lease) && succeeded) throw new CliError('任务 lease 释放失败');
+    if (!task.inherited && !task.manager.release(task.lease) && succeeded) throw new CliError('任务 lease 释放失败');
   }
 };
 

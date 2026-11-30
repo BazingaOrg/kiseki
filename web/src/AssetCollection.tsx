@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {AssetCollection as AssetCollectionData} from './types';
 import type {AssetItem} from './types';
 
@@ -37,13 +37,37 @@ const AssetRow = ({item, busy, current, onSelect, onRename, onDelete}: {item: As
   const extension = extensionIndex > 0 ? item.name.slice(extensionIndex) : '';
   const originalStem = extension ? item.name.slice(0, -extension.length) : item.name;
   const [stem, setStem] = useState(originalStem);
+  useEffect(() => {
+    setStem(originalStem);
+  }, [originalStem]);
   const disabled = busy || item.manageable === false;
+  const commitRename = () => {
+    if (disabled || !stem.trim()) return;
+    onRename?.(item, stem);
+    setEditing(false);
+  };
+  const cancelRename = () => {
+    setStem(originalStem);
+    setEditing(false);
+  };
   return <li className={current ? 'asset-row asset-row-current' : 'asset-row'}>
-    {editing ? <input className="asset-rename-input" value={stem} onChange={(event) => setStem(event.target.value)} aria-label={`重命名 ${item.name}`} /> : onSelect ? <button className="asset-name" onClick={() => onSelect(item)} aria-current={current ? 'true' : undefined}>{item.name}</button> : <span className="asset-name">{item.name}</span>}
+    {editing ? (
+      <input
+        className="asset-rename-input"
+        autoFocus
+        value={stem}
+        onChange={(event) => setStem(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') { event.preventDefault(); commitRename(); }
+          else if (event.key === 'Escape') { event.preventDefault(); cancelRename(); }
+        }}
+        aria-label={`重命名 ${item.name}`}
+      />
+    ) : onSelect ? <button className="asset-name" onClick={() => onSelect(item)} aria-current={current ? 'true' : undefined}>{item.name}</button> : <span className="asset-name">{item.name}</span>}
     {(onRename || onDelete) && <span className="asset-actions">
       {editing ? <>
-        <button type="button" className="link-button" disabled={disabled || !stem.trim()} onClick={() => { onRename?.(item, stem); setEditing(false); }}>确认</button>
-        <button type="button" className="link-button" onClick={() => { setStem(originalStem); setEditing(false); }}>取消</button>
+        <button type="button" className="link-button" disabled={disabled || !stem.trim()} onClick={commitRename}>确认</button>
+        <button type="button" className="link-button" onClick={cancelRename}>取消</button>
       </> : <>
         <button type="button" className="link-button" disabled={disabled || !onRename} title={item.actionHint ?? undefined} aria-label={`改名 ${item.name}`} onClick={() => setEditing(true)}>改名</button>
         <button type="button" className="link-button asset-delete" disabled={disabled || !onDelete} title={item.actionHint ?? undefined} aria-label={`删除 ${item.name}`} onClick={() => onDelete?.(item)}>删除</button>

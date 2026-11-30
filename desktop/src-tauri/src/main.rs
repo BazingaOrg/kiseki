@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,18 +21,21 @@ fn node_binary(runtime: &std::path::Path) -> PathBuf {
 }
 
 fn stop_child(child: &mut Child) {
+    // Closing stdin signals `cli/web.mjs` (KISEKI_DESKTOP=1) to run graceful shutdown
+    // on every platform, including Windows where SIGTERM is unavailable.
+    drop(child.stdin.take());
     #[cfg(unix)]
     {
         let _ = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status();
-        let deadline = std::time::Instant::now() + Duration::from_secs(8);
-        while std::time::Instant::now() < deadline {
-            if child.try_wait().ok().flatten().is_some() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -39,16 +43,23 @@ fn stop_child(child: &mut Child) {
 
 fn show_failure(message: &str) {
     eprintln!("kiseki: {message}");
-    let safe = message.replace(['"', '\n', '\r'], " ");
+    let safe = message.replace(['\n', '\r'], " ");
     #[cfg(target_os = "macos")]
     {
-        let script = format!("display alert \"kiseki\" message \"{safe}\"");
-        let _ = Command::new("osascript").args(["-e", &script]).status();
+        let _ = Command::new("osascript")
+            .args([
+                "-e", "on run argv",
+                "-e", "display alert \"kiseki\" message (item 1 of argv)",
+                "-e", "end run",
+                "--", &safe,
+            ])
+            .status();
     }
     #[cfg(windows)]
     {
+        let ps_safe = safe.replace('\'', "''");
         let _ = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{safe}','kiseki')")])
+            .args(["-NoProfile", "-Command", &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{ps_safe}','kiseki')")])
             .status();
     }
 }
@@ -65,6 +76,7 @@ fn start_server(runtime: PathBuf) -> Result<(Child, String), String> {
         .env("KISEKI_RUNTIME_ROOT", &runtime)
         .env("KISEKI_DESKTOP", "1")
         .env("KISEKI_OPEN_BROWSER", "0")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -90,22 +102,34 @@ fn start_server(runtime: PathBuf) -> Result<(Child, String), String> {
 
 fn main() {
     let server: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let exiting = Arc::new(AtomicBool::new(false));
     let server_for_exit = Arc::clone(&server);
+    let exiting_for_exit = Arc::clone(&exiting);
     tauri::Builder::default()
         .setup(move |app| {
             let runtime = runtime_root(app);
             let handle = app.handle().clone();
             let server = Arc::clone(&server);
+            let exiting = Arc::clone(&exiting);
             std::thread::spawn(move || {
-                let (child, url) = match start_server(runtime) {
+                let (mut child, url) = match start_server(runtime) {
                     Ok(ready) => ready,
                     Err(message) => {
-                        show_failure(&message);
-                        handle.exit(1);
+                        if !exiting.load(Ordering::SeqCst) {
+                            show_failure(&message);
+                            handle.exit(1);
+                        }
                         return;
                     }
                 };
-                *server.lock().expect("server") = Some(child);
+                {
+                    let mut guard = server.lock().expect("server");
+                    if exiting.load(Ordering::SeqCst) {
+                        stop_child(&mut child);
+                        return;
+                    }
+                    *guard = Some(child);
+                }
                 let parsed = Url::parse(&url).unwrap_or_else(|_| Url::parse("http://127.0.0.1:3000").expect("url"));
                 let _ = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(parsed))
                     .title("kiseki")
@@ -118,6 +142,7 @@ fn main() {
         .expect("kiseki 窗口没有启动")
         .run(move |_app, event| {
             if matches!(event, RunEvent::Exit) {
+                exiting_for_exit.store(true, Ordering::SeqCst);
                 if let Some(mut child) = server_for_exit.lock().expect("server").take() {
                     stop_child(&mut child);
                 }

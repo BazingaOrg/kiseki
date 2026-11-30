@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -51,9 +52,14 @@ export const saveCaptionKey = ({
   const normalized = normalizeCaptionKey(key);
   const next = replaceKeyLine(readText(envPath, readFileSync), normalized);
   mkdirSync(path.dirname(envPath), {recursive: true});
-  const temporary = `${envPath}.${process.pid}.tmp`;
-  writeFileSync(temporary, next, {mode: 0o600});
-  fs.renameSync(temporary, envPath);
+  const temporary = `${envPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(temporary, next, {mode: 0o600});
+    fs.renameSync(temporary, envPath);
+  } catch (error) {
+    try { fs.rmSync(temporary, {force: true}); } catch {}
+    throw error;
+  }
   env[KEY] = normalized;
   return {configured: true};
 };

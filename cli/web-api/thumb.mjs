@@ -203,9 +203,15 @@ export const resolveThumb = async (root, requestedPath, rawWidth, ifNoneMatch, d
     streamPath: filePath,
     headers: headersFor(etag, type, statSync(filePath).size),
   });
+  const fallbackMime = (() => {
+    const ext = path.extname(safePath).toLowerCase();
+    if (ext === '.png') return 'image/png';
+    if (ext === '.webp') return 'image/webp';
+    return 'image/jpeg';
+  })();
   if (existsSync(cached)) return serve(cached, 'image/jpeg');
 
-  try { mkdirSync(cacheDir, {recursive: true, mode: 0o700}); } catch { return serve(safePath, 'image/jpeg'); }
+  try { mkdirSync(cacheDir, {recursive: true, mode: 0o700}); } catch { return serve(safePath, fallbackMime); }
 
   // 文件在 ffmpeg 期间被替换时,绝不能把新旧内容用旧身份塞进缓存.只重试一次.
   {
@@ -222,11 +228,11 @@ export const resolveThumb = async (root, requestedPath, rawWidth, ifNoneMatch, d
     }
     if (!ok) {
       try { rmSync(pending, {force: true}); } catch {}
-      return serve(safePath, 'image/jpeg');
+      return serve(safePath, fallbackMime);
     }
     try { renameSync(pending, cached); } catch {
       try { rmSync(pending, {force: true}); } catch {}
-      return serve(safePath, 'image/jpeg');
+      return serve(safePath, fallbackMime);
     }
     (deps.prune ?? defaultPruner)(cacheDir);
     return serve(cached, 'image/jpeg');

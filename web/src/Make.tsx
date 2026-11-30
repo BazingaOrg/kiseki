@@ -13,6 +13,7 @@ import {SignaturePreview} from './SignaturePreview';
 import type {JobOptions} from './useJob';
 import {hasPhotoCaptionFailure, type useJob} from './useJob';
 import {useTransitionPresence} from './useTransitionPresence';
+import {useTabs} from './useTabs';
 import {FilmField} from './FilmField';
 import type {FilmSettings} from './types';
 
@@ -214,6 +215,7 @@ interface ActionCardProps {
   otherRunning: boolean;
   onStart: (options: JobOptions) => void;
   onReset: () => void;
+  onViewResults: () => void;
   captionCount: number;
   hasTranslation?: boolean;
   outroText: string;
@@ -232,6 +234,7 @@ const ActionCard = ({
   otherRunning,
   onStart,
   onReset,
+  onViewResults,
   captionCount,
   hasTranslation = false,
   outroText,
@@ -292,7 +295,7 @@ const ActionCard = ({
     if (!isActive || !job.snapshotOptions || submittedOptions) return;
     setSubmittedOptions(job.snapshotOptions);
     setOptions((prev) => constrainOptions(kind, {...prev, ...job.snapshotOptions}));
-  }, [isActive, job.snapshotOptions, submittedOptions]);
+  }, [isActive, job.snapshotOptions, kind, submittedOptions]);
 
   useLayoutEffect(() => {
     const panel = optionsPanelRef.current;
@@ -326,6 +329,7 @@ const ActionCard = ({
               onCancel={job.cancel}
               onReset={handleAdjust}
               resetLabel={adjustLabel}
+              doneAction={{label: '查看成果', onClick: onViewResults}}
               failActions={hasPhotoCaptionFailure(job.status, job.failureStage, job.events) && submittedOptions ? [
                 {label: '重试图片旁白', primary: true, onClick: () => onStart(submittedOptions)},
                 {label: '不加旁白，继续制作', onClick: () => onStart({...submittedOptions, photoCaption: false})},
@@ -388,9 +392,12 @@ interface MakeProps {
   locked: boolean;
   onStart: (kind: Kind, options: JobOptions) => void;
   onReset: () => void;
+  onViewResults: () => void;
 }
 
-export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemedy, onManageCaptions, job, activeKind, locked, onStart, onReset}: MakeProps) => {
+const OUTPUT_KINDS: readonly Kind[] = ['render', 'still'];
+
+export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemedy, onManageCaptions, job, activeKind, locked, onStart, onReset, onViewResults}: MakeProps) => {
   const captionCount = project.assets?.photos.items.filter((item) => Boolean(item.caption)).length ?? 0;
   const otherRunning = () => locked;
   const [selectedKind, setSelectedKind] = useState<Kind>(() => activeKind ?? 'render');
@@ -399,6 +406,7 @@ export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemed
     if (activeKind) setSelectedKind(activeKind);
   }, [activeKind]);
 
+  const tabs = useTabs({values: OUTPUT_KINDS, value: selectedKind, onValueChange: setSelectedKind, idPrefix: 'make-output'});
   const outputTabs: {kind: Kind; label: string; description: string; icon: ReactNode; capability: Capability}[] = [
     {kind: 'render', label: '渲染相册视频', description: '把照片排成一支影像日记。有歌时会跟着音乐安排画面，没有歌也可以直接做成无声视频。', icon: <Clapperboard size={18} strokeWidth={1.5} />, capability: capabilities.renderVideo},
     {kind: 'still', label: '导出静态图', description: '按成片同款视觉导出单张照片，可带 EXIF 展签，也可以填名字生成签名落款。', icon: <ImageDown size={18} strokeWidth={1.5} />, capability: capabilities.exportStill},
@@ -409,22 +417,22 @@ export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemed
   return (
     <Section title="制作" titleHidden>
       <div className="make-output">
-        <div className="make-output-tabs" role="tablist" aria-label="输出方式">
-          {outputTabs.map((tab) => (
-            <button
-              key={tab.kind}
-              id={`make-output-tab-${tab.kind}`}
-              type="button"
-              role="tab"
-              aria-selected={selectedKind === tab.kind}
-              aria-controls="make-output-panel"
-              className={selectedKind === tab.kind ? 'make-output-tab make-output-tab-active' : 'make-output-tab'}
-              onClick={() => setSelectedKind(tab.kind)}
-            >
-              <span className="make-output-tab-title"><span className="make-output-tab-icon">{tab.icon}</span>{tab.label}</span>
-              <small>{tab.description}</small>
-            </button>
-          ))}
+        <div className="make-output-tabs" {...tabs.tabListProps} role="tablist" aria-label="输出方式">
+          {outputTabs.map((tab) => {
+            const tabProps = tabs.getTabProps(tab.kind);
+            return (
+              <button
+                key={tab.kind}
+                type="button"
+                {...tabProps}
+                aria-controls="make-output-panel"
+                className={selectedKind === tab.kind ? 'make-output-tab make-output-tab-active' : 'make-output-tab'}
+              >
+                <span className="make-output-tab-title"><span className="make-output-tab-icon">{tab.icon}</span>{tab.label}</span>
+                <small>{tab.description}</small>
+              </button>
+            );
+          })}
         </div>
         <div id="make-output-panel" role="tabpanel" aria-labelledby={`make-output-tab-${selectedTab.kind}`}>
             <ActionCard
@@ -439,6 +447,7 @@ export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemed
           otherRunning={otherRunning()}
           onStart={(options) => onStart(selectedKind, options)}
           onReset={onReset}
+          onViewResults={onViewResults}
           captionCount={captionCount}
           hasTranslation={selectedKind === 'render' && Boolean(project.lyrics?.some((line) => line.translation?.text))}
           outroText={project.outroText ?? DEFAULT_OUTRO_TEXT}

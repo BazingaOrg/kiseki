@@ -229,6 +229,11 @@ export const executorTreeAbsent = (executor, descendants, {platform = process.pl
  * again after each root/group signal and retained as an identity union: once a
  * child is observed, reparenting cannot make us forget to drain it.
  */
+const sleepSync = (ms) => {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
 export const terminateProcessTree = (executor, {
   killImpl = process.kill,
   waitMs = 1000,
@@ -260,6 +265,7 @@ export const terminateProcessTree = (executor, {
   while (Date.now() < forceAt) {
     refresh();
     if (executorTreeAbsent(executor, descendants, {platform})) return true;
+    sleepSync(Math.min(25, Math.max(0, forceAt - Date.now())));
   }
   // Kill the group/root before sampling again: this prevents the executor
   // from spawning another detached branch during the KILL handoff.
@@ -269,6 +275,7 @@ export const terminateProcessTree = (executor, {
   while (Date.now() < deadline) {
     refresh();
     if (executorTreeAbsent(executor, descendants, {platform})) return true;
+    sleepSync(Math.min(25, Math.max(0, deadline - Date.now())));
   }
   return executorTreeAbsent(executor, descendants, {platform});
 };

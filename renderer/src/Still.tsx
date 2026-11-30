@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, staticFile} from 'remotion';
 import {ensureFonts} from './fonts';
-import {ExifPanel, type StillExif} from './ExifPanel';
+import {ExifPanel, hasDisplayableExif, type StillExif} from './ExifPanel';
 import {FramedPhoto} from './FramedPhoto';
 import {Signature, getSignatureDisplayWidth, useSignatureData} from './Signature';
 import {PhotoCaption} from './PhotoCaption';
@@ -55,7 +55,7 @@ export const Still: React.FC<StillProps> = ({
   const scale = getVisualScale(width, height);
   const palette = getPalette(background);
   const signature = useSignatureData(sign ? signatureSrc : undefined);
-  const hasExif = Boolean(exif && (exif.camera || exif.lens || exif.params || exif.datetime));
+  const hasExif = hasDisplayableExif(exif);
   const pad = CAPTION_BAND_PAD * scale;
   const captionGap = CAPTION_SUBJECT_GAP * scale;
   const hasCaption = Boolean(caption && captionLayout);

@@ -536,6 +536,7 @@ export const Workbench = ({
               activeKind={activeKind === 'render' || activeKind === 'still' ? activeKind : null}
               onStart={(kind, options) => handleStart({kind, options})}
               onReset={resetJobDisplay}
+              onViewResults={() => setSection('results')}
               locked={jobBusy}
             />
           )}

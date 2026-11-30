@@ -48,7 +48,7 @@ export const useMediaPlayer = <T extends HTMLMediaElement>(src: string | null, p
     let frame = 0;
     const tick = () => {
       const currentTime = media.currentTime;
-      setState((previous) => Math.abs(currentTime - previous.currentTime) < 0.016 ? previous : {...previous, currentTime});
+      setState((previous) => Math.abs(currentTime - previous.currentTime) < 0.1 ? previous : {...previous, currentTime});
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);

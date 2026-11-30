@@ -101,7 +101,7 @@ const useStagePreview = (request: StageRequest, enabled: boolean, retry: number)
     if (!enabled) return;
     let active = true;
     const generate = async () => {
-      const effectSrc = await developPreview({url: request.originalSrc, roll: request.roll, strength: request.strength, sourceLook: request.sourceLook, grain: true, seed: request.seed, date: request.date});
+      const effectSrc = await developPreview({url: request.originalSrc, roll: request.roll, strength: request.strength, sourceLook: request.sourceLook, grain: true, seed: request.seed, date: request.date, priority: 'high'});
       const [imageSize] = await Promise.all([decodePreview(request.originalSrc), decodePreview(effectSrc)]);
       if (active) { setFrame({key, value: {...request, effectSrc, imageSize}}); setFailure(null); }
     };
@@ -121,7 +121,8 @@ const FilmCard = ({roll, selected, photo, sourceLook, date, sourceReady, onPick}
   sourceReady: boolean;
   onPick: () => void;
 }) => {
-  const preview = usePreview(thumbUrl(photo.path, CARD_WIDTH), roll?.id ?? null, 1, sourceLook, false, seedFor(photo.id), date, !roll || sourceReady);
+  const cardThumb = thumbUrl(photo.path, CARD_WIDTH);
+  const preview = usePreview(cardThumb, roll?.id ?? null, 1, sourceLook, false, seedFor(photo.id), date, !roll || sourceReady);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({block: 'nearest'});
@@ -132,7 +133,7 @@ const FilmCard = ({roll, selected, photo, sourceLook, date, sourceReady, onPick}
   return (
     <button ref={ref} type="button" className={selected ? 'film-card film-card-selected' : 'film-card'} aria-pressed={selected} onClick={onPick}>
       <span className="film-card-thumb">
-        {preview.url ? <img src={preview.url} alt="" /> : null}
+        <img src={preview.url ?? cardThumb} alt="" />
       </span>
       <span className="film-card-body">
         <span className="film-card-name">

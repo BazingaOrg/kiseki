@@ -127,8 +127,16 @@ export const useJob = (onEnd?: () => void, onDisconnect?: () => void) => {
 
       source.addEventListener('end', (event) => {
         if (!mountedRef.current || run !== runRef.current || sourceRef.current !== source) return;
-        const payload = JSON.parse((event as MessageEvent).data) as {status: JobStatus};
-        setStatus(payload.status);
+        let nextStatus: JobStatus = 'failed';
+        try {
+          const payload = JSON.parse((event as MessageEvent).data) as {status?: JobStatus};
+          if (payload.status === 'done' || payload.status === 'failed' || payload.status === 'cancelled') {
+            nextStatus = payload.status;
+          }
+        } catch {
+          nextStatus = 'failed';
+        }
+        setStatus(nextStatus);
         clearLastJobRecord();
         closeSource(source);
         onEnd?.();

@@ -171,10 +171,27 @@ const SETUP_INSTALL_PATH = '/api/setup/install';
 const SIGNATURE_PATH = '/api/signature';
 const FILM_PATH = '/api/film';
 
+const MAX_BODY_BYTES = 1024 * 1024;
+
 // 仅这些路径接受 POST；其他方法必须在进入 SPA fallback 前被拒绝。
+const isPostOnlyRoute = (pathname) =>
+  pathname === '/api/jobs'
+  || pathname === '/api/fetch/lyrics'
+  || pathname === VALIDATE_LYRICS_PATH
+  || pathname === '/api/assets/mutate'
+  || pathname === CAPTIONS_GENERATE_PATH
+  || pathname === CAPTIONS_TEXT_PATH
+  || pathname === CAPTIONS_CLEAR_PATH
+  || pathname === CAPTION_KEY_PATH
+  || pathname === SETUP_INSTALL_PATH
+  || pathname === SIGNATURE_PATH
+  || pathname === FILM_PATH
+  || ASSET_UNDO_RE.test(pathname)
+  || CLEAR_RECOGNIZED_LYRICS_RE.test(pathname)
+  || JOB_CANCEL_RE.test(pathname);
+
 const isAllowedPostRoute = (method, pathname) =>
-  method === 'POST'
-  && (pathname === '/api/jobs' || pathname === '/api/fetch/lyrics' || pathname === VALIDATE_LYRICS_PATH || pathname === '/api/assets/mutate' || pathname === CAPTIONS_GENERATE_PATH || pathname === CAPTIONS_TEXT_PATH || pathname === CAPTIONS_CLEAR_PATH || pathname === CAPTION_KEY_PATH || pathname === SETUP_INSTALL_PATH || pathname === SIGNATURE_PATH || pathname === FILM_PATH || ASSET_UNDO_RE.test(pathname) || CLEAR_RECOGNIZED_LYRICS_RE.test(pathname) || JOB_CANCEL_RE.test(pathname));
+  method === 'POST' && isPostOnlyRoute(pathname);
 
 /**
  * @param {string} root 路径沙箱允许的根目录(绝对路径)
@@ -212,9 +229,27 @@ export const createGalleryServer = (root, {spawnImpl, runImpl, doctorGet, thumbD
   const readBody = (req) =>
     new Promise((resolve, reject) => {
       const chunks = [];
-      req.on('data', (chunk) => chunks.push(chunk));
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-      req.on('error', reject);
+      let total = 0;
+      let rejected = false;
+      req.on('data', (chunk) => {
+        if (rejected) return;
+        total += chunk.length;
+        if (total > MAX_BODY_BYTES) {
+          rejected = true;
+          const error = new Error('请求体过大');
+          error.status = 413;
+          req.destroy();
+          reject(error);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (!rejected) resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+      req.on('error', (error) => {
+        if (!rejected) reject(error);
+      });
     });
 
   const handleAsync = (operation, onSuccess, onFailure) => {
@@ -682,8 +717,8 @@ export const createGalleryServer = (root, {spawnImpl, runImpl, doctorGet, thumbD
       );
       return;
     }
-    if (JOB_CANCEL_RE.test(url.pathname) || url.pathname === '/api/fetch/lyrics' || url.pathname === VALIDATE_LYRICS_PATH || url.pathname === '/api/assets/mutate' || url.pathname === CAPTIONS_GENERATE_PATH || url.pathname === CAPTIONS_TEXT_PATH || url.pathname === CAPTION_KEY_PATH || url.pathname === SETUP_INSTALL_PATH || url.pathname === SIGNATURE_PATH || ASSET_UNDO_RE.test(url.pathname) || CLEAR_RECOGNIZED_LYRICS_RE.test(url.pathname)) {
-      // 走到这里说明路径形状是"取消任务"/"保存歌词"但方法不是 POST(POST 请求在上面
+    if (isPostOnlyRoute(url.pathname)) {
+      // 走到这里说明路径形状是仅允许 POST 的 API 路由但方法不是 POST(POST 请求在上面
       // 已经被具体分支接住并 return 了)——不该把它当成 SPA 路由回退成页面.
       res.writeHead(405);
       res.end();

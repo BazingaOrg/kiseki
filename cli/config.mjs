@@ -157,7 +157,7 @@ export const CONFIG_SCHEMA = {
     default: '',
     example: 'outro_text = "完"',
     expected: '不含换行符的字符串',
-    validate: (value, kind) => kind === 'string' && !value.includes('\n'),
+    validate: (value, kind) => kind === 'string' && !value.includes('\n') && !value.includes('\r'),
   },
   signature: {
     default: '',

@@ -550,6 +550,7 @@ export const saveLyrics = async (root, body, {run = runProcess, fetcher, amllFet
   const filename = `${path.basename(audio, path.extname(audio))}.lrc`;
   let lease;
   let response;
+  let releaseFailed = false;
   try {
     // Search/download above deliberately holds no lease; claim only the final
     // identity-checked write, immediately before the in-process mutation lock.
@@ -577,8 +578,10 @@ export const saveLyrics = async (root, body, {run = runProcess, fetcher, amllFet
     if (error instanceof ProjectBusyError) response = {status: 409, body: {error: '项目已有任务在执行'}};
     else if (error?.status === 409) response = {status: 409, body: {error: error.message}};
     else response = {status: 500, body: {error: `保存歌词失败: ${error.message}`}};
+  } finally {
+    if (lease && !leaseManager.release(lease)) releaseFailed = true;
   }
-  if (lease && !leaseManager.release(lease) && response?.status === 200) {
+  if (releaseFailed && response?.status === 200) {
     return {status: 500, body: {error: '保存歌词失败: 任务 lease 释放失败'}};
   }
   return response;

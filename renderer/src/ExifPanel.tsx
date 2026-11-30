@@ -9,6 +9,9 @@ export type StillExif = {
   datetime?: string;
 };
 
+export const hasDisplayableExif = (exif: StillExif | null | undefined): boolean =>
+  Boolean(exif && (exif.camera || exif.lens || exif.params?.length || exif.datetime));
+
 export const ExifPanel: React.FC<{exif: StillExif; scale: number; width: number; sign: boolean; signature: SignatureData | null; palette: Palette; fontFamily?: FontFamily; align?: 'left' | 'center'}> = ({
   exif,
   scale,
@@ -52,7 +55,7 @@ export const ExifPanel: React.FC<{exif: StillExif; scale: number; width: number;
     >
       {line(exif.camera, t.cameraFontSize, palette.text)}
       {line(exif.lens, t.lensFontSize, palette.text)}
-      {(exif.camera || exif.lens) && (exif.params || exif.datetime) ? (
+      {(exif.camera || exif.lens) && (exif.params?.length || exif.datetime) ? (
         <div style={{height: t.groupGap * scale}} />
       ) : null}
       {exif.params?.length ? (
@@ -63,7 +66,7 @@ export const ExifPanel: React.FC<{exif: StillExif; scale: number; width: number;
           ))}
         </>
       ) : null}
-      {(exif.params && exif.datetime) || ((exif.camera || exif.lens) && exif.datetime) ? (
+      {(exif.params?.length && exif.datetime) || ((exif.camera || exif.lens) && exif.datetime) ? (
         <div style={{height: t.groupGap * scale}} />
       ) : null}
       {line(exif.datetime, t.datetimeFontSize, palette.secondaryText, 400)}

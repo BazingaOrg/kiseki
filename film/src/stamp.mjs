@@ -40,19 +40,26 @@ const layoutRects = (text) => {
 const boxBlur = (src, w, h, r) => {
   const tmp = new Float32Array(src.length);
   const out = new Float32Array(src.length);
-  const n = 2 * r + 1;
+  const invN = 1 / (2 * r + 1);
   for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let s = 0;
+    for (let k = -r; k <= r; k++) s += src[row + (k < 0 ? 0 : k >= w ? w - 1 : k)];
     for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let k = -r; k <= r; k++) s += src[y * w + Math.min(w - 1, Math.max(0, x + k))];
-      tmp[y * w + x] = s / n;
+      tmp[row + x] = s * invN;
+      const addX = x + r + 1 < w ? x + r + 1 : w - 1;
+      const subX = x - r > 0 ? x - r : 0;
+      s += src[row + addX] - src[row + subX];
     }
   }
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let k = -r; k <= r; k++) s += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x];
-      out[y * w + x] = s / n;
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let k = -r; k <= r; k++) s += tmp[(k < 0 ? 0 : k >= h ? h - 1 : k) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = s * invN;
+      const addY = y + r + 1 < h ? y + r + 1 : h - 1;
+      const subY = y - r > 0 ? y - r : 0;
+      s += tmp[addY * w + x] - tmp[subY * w + x];
     }
   }
   return out;

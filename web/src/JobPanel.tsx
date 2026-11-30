@@ -89,6 +89,7 @@ interface JobPanelProps {
   onCancel: () => void;
   onReset: () => void;
   resetLabel: string;
+  doneAction?: {label: string; onClick: () => void};
   failActions?: Array<{label: string; onClick: () => void; primary?: boolean}>;
 }
 
@@ -102,6 +103,7 @@ export const JobPanel = ({
   onCancel,
   onReset,
   resetLabel,
+  doneAction,
   failActions,
 }: JobPanelProps) => {
   const logRef = useRef<HTMLDivElement>(null);
@@ -234,9 +236,16 @@ export const JobPanel = ({
             </button>
           ))
         ) : (
-          <button className="link-button" onClick={onReset}>
-            {resetLabel}
-          </button>
+          <>
+            {status === 'done' && doneAction && (
+              <button className="primary-button" onClick={doneAction.onClick}>
+                {doneAction.label}
+              </button>
+            )}
+            <button className="link-button" onClick={onReset}>
+              {resetLabel}
+            </button>
+          </>
         )}
       </div>
     </div>

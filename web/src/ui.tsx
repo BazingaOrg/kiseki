@@ -1,3 +1,4 @@
+import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 
 import type {Capability, Remedy} from './capabilities';
@@ -48,13 +49,29 @@ export const Section = ({title, meta, titleHidden = false, children}: SectionPro
   </section>
 );
 
-export const CommandHint = ({command, label}: {command: string; label?: string}) => (
-  <button
-    type="button"
-    className={label ? 'command-hint command-hint-compact' : 'command-hint'}
-    title={label ? '复制完整命令' : '点击复制'}
-    onClick={() => navigator.clipboard?.writeText(command)}
-  >
-    {label ?? <code>{command}</code>}
-  </button>
-);
+export const CommandHint = ({command, label}: {command: string; label?: string}) => {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = () => {
+    if (!navigator.clipboard?.writeText) return;
+    navigator.clipboard.writeText(command).then(() => setCopied(true)).catch(() => undefined);
+  };
+
+  return (
+    <button
+      type="button"
+      className={label ? 'command-hint command-hint-compact' : 'command-hint'}
+      title={label ? '复制完整命令' : '点击复制'}
+      aria-live="polite"
+      onClick={handleCopy}
+    >
+      {copied ? '已复制' : (label ?? <code>{command}</code>)}
+    </button>
+  );
+};

@@ -20,7 +20,6 @@ import numpy as np
 import soundfile as sf
 
 import term
-from beat_features import BEAT_FEATURES_VERSION
 from cut_planner import local_downbeat_times
 from lyrics_input import LrcError, parse_lrc
 from atomic_json import write_json_atomic
@@ -62,9 +61,10 @@ def beat_energy(y: np.ndarray, sr: int, beat_times: np.ndarray, duration: float)
     frame_times = librosa.frames_to_time(np.arange(len(frame_rms)), sr=sr, hop_length=hop_length)
     values = []
     bounds = [*map(float, beat_times), duration]
-    for start, end in zip(bounds, bounds[1:]):
-        selected = frame_rms[(frame_times >= start) & (frame_times < end)]
-        values.append(float(np.mean(selected)) if len(selected) else 0.0)
+    starts = np.searchsorted(frame_times, bounds[:-1], side="left")
+    ends = np.searchsorted(frame_times, bounds[1:], side="left")
+    for s_idx, e_idx in zip(starts, ends):
+        values.append(float(np.mean(frame_rms[s_idx:e_idx])) if e_idx > s_idx else 0.0)
     if not values:
         return []
     db = 20 * np.log10(np.asarray(values, dtype=np.float64) + 1e-10)
@@ -98,19 +98,24 @@ def beat_onset_features(y: np.ndarray, sr: int, beat_times: np.ndarray, onset_en
         return onset, [0.5] * len(beat_times)
     flux = np.maximum(0, np.diff(band.mean(axis=0), prepend=0))
     frame_times = librosa.frames_to_time(np.arange(len(flux)), sr=sr, hop_length=hop)
-    sampled = [float(flux[int(np.argmin(np.abs(frame_times - beat)))]) for beat in beat_times]
-    return onset, _robust_unit(np.asarray(sampled))
+    right = np.searchsorted(frame_times, beat_times, side="left")
+    right = np.clip(right, 0, len(frame_times) - 1)
+    left = np.maximum(right - 1, 0)
+    choose_left = np.abs(frame_times[left] - beat_times) <= np.abs(frame_times[right] - beat_times)
+    nearest = np.where(choose_left, left, right)
+    sampled = flux[nearest]
+    return onset, _robust_unit(sampled)
 
 
 def analyze_beats(audio_path: Path) -> dict:
     y, sr = load_audio(audio_path)
     duration = float(librosa.get_duration(y=y, sr=sr))
 
-    tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr, units="frames")
+    onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+    tempo, beat_frames = librosa.beat.beat_track(onset_envelope=onset_env, sr=sr, units="frames")
     bpm = float(np.atleast_1d(tempo)[0])
     beat_times = librosa.frames_to_time(beat_frames, sr=sr)
 
-    onset_env = librosa.onset.onset_strength(y=y, sr=sr)
     onset, low_onset = beat_onset_features(y, sr, beat_times, onset_env, beat_frames)
     downbeat_times = local_downbeat_times([float(t) for t in beat_times], onset)
 
@@ -148,8 +153,12 @@ def _demucs_enabled(audio_path: Path) -> bool:
         candidates.append(audio_path.parent.parent / "kiseki.toml")
     for toml_path in candidates:
         if toml_path.is_file():
-            with toml_path.open("rb") as f:
-                return bool(tomllib.load(f).get("demucs", True))
+            try:
+                with toml_path.open("rb") as f:
+                    raw = tomllib.load(f).get("demucs", True)
+            except (OSError, tomllib.TOMLDecodeError):
+                return True
+            return raw if isinstance(raw, bool) else True
     return True
 
 
@@ -250,8 +259,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.lyrics_only:
-        samples, sr = load_audio(args.audio)
-        duration = float(librosa.get_duration(y=samples, sr=sr))
+        duration = 0.0
+        if args.lyrics_file:
+            samples, sr = load_audio(args.audio)
+            duration = float(librosa.get_duration(y=samples, sr=sr))
         project_root = args.audio.parent.parent if args.audio.parent.name == "audio" else args.audio.parent
         lyrics_out = args.lyrics_output or project_root / "output" / "metadata" / "lyrics.json"
     else:
