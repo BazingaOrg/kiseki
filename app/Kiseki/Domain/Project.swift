@@ -294,7 +294,7 @@ struct RenderPlan: Sendable {
         guard !lines.isEmpty else { return nil }
         return lines.enumerated().map { index, line in
             let start = min(raw, max(0, line.time + offset))
-            let next = index + 1 < lines.count ? lines[index + 1].time + offset : start + 8
+            let next = index + 1 < lines.count ? min(lines[index + 1].time + offset, start + 8) : start + 8
             let end = min(raw, max(start, next))
             return (start, end)
         }

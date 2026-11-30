@@ -19,7 +19,11 @@ enum ExportReadiness {
             return !FileManager.default.fileExists(atPath: url.path)
         }) { issues.append(.init(id: "photos", message: "有照片文件缺失，请重新添加。", blocking: true)) }
         if let audio = project.audio, video {
-            if let url = try? ProjectRepository.safeFile(audio.file, in: directory), !FileManager.default.fileExists(atPath: url.path) { issues.append(.init(id: "audio", message: "音乐文件缺失，请重新导入。", blocking: true)) }
+            if let url = try? ProjectRepository.safeFile(audio.file, in: directory) {
+                if !FileManager.default.fileExists(atPath: url.path) { issues.append(.init(id: "audio", message: "音乐文件缺失，请重新导入。", blocking: true)) }
+            } else {
+                issues.append(.init(id: "audio", message: "音乐文件路径无效，请重新导入。", blocking: true))
+            }
         }
         if video {
             do {
@@ -70,14 +74,33 @@ actor ExportEngine {
                       let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw DiaryError.message("这份文件没有可用的音频轨道。") }
                 let audioDuration = try await source.load(.duration)
                 try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(audioDuration, duration)), of: audioSource, at: .zero)
-                guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { throw DiaryError.message("无法创建音视频合成任务。") }
+                let passthroughOK = await AVAssetExportSession.compatibility(ofExportPreset: AVAssetExportPresetPassthrough, with: composition, outputFileType: .mp4)
+                let preferredPreset = passthroughOK ? AVAssetExportPresetPassthrough : AVAssetExportPresetHighestQuality
+                guard let exporter = AVAssetExportSession(asset: composition, presetName: preferredPreset)
+                    ?? AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+                    throw DiaryError.message("无法创建音视频合成任务。")
+                }
                 exporter.outputURL = temporary
-                exporter.outputFileType = .mp4
+                exporter.outputFileType = exporter.supportedFileTypes.contains(.mp4) ? .mp4 : exporter.supportedFileTypes.first
                 await withTaskCancellationHandler {
                     await exporter.export()
                 } onCancel: { exporter.cancelExport() }
                 try Task.checkCancellation()
-                guard exporter.status == .completed else { throw exporter.error ?? DiaryError.message("音视频合成未完成。") }
+                if exporter.status != .completed, preferredPreset == AVAssetExportPresetPassthrough {
+                    try? FileManager.default.removeItem(at: temporary)
+                    guard let fallback = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+                        throw exporter.error ?? DiaryError.message("音视频合成未完成。")
+                    }
+                    fallback.outputURL = temporary
+                    fallback.outputFileType = .mp4
+                    await withTaskCancellationHandler {
+                        await fallback.export()
+                    } onCancel: { fallback.cancelExport() }
+                    try Task.checkCancellation()
+                    guard fallback.status == .completed else { throw fallback.error ?? DiaryError.message("音视频合成未完成。") }
+                } else {
+                    guard exporter.status == .completed else { throw exporter.error ?? DiaryError.message("音视频合成未完成。") }
+                }
             }
             progress(1)
             return temporary
@@ -86,6 +109,8 @@ actor ExportEngine {
             throw error
         }
     }
+
+    private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     private func renderVideo(plan: RenderPlan, renderer: FrameRenderer, target: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
         let size = plan.project.settings.format.size
@@ -112,7 +137,7 @@ actor ExportEngine {
                     guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { throw DiaryError.message("无法分配画面缓冲，请关闭其他应用后重试。") }
                     CVPixelBufferLockBaseAddress(buffer, [])
                     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-                    guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { throw DiaryError.message("无法建立画布。") }
+                    guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: Self.sRGBColorSpace, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { throw DiaryError.message("无法建立画布。") }
                     context.translateBy(x: 0, y: size.height)
                     context.scaleBy(x: 1, y: -1)
                     UIGraphicsPushContext(context)

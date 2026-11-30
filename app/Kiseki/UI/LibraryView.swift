@@ -21,6 +21,18 @@ struct DiaryHeading: View {
     }
 }
 
+final class PhotoThumbnailCache {
+    static let shared = PhotoThumbnailCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let store = NSCache<NSString, UIImage>()
+        store.countLimit = 120
+        return store
+    }()
+
+    func image(for key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+    func set(_ image: UIImage, for key: String) { cache.setObject(image, forKey: key as NSString) }
+}
+
 struct PhotoThumbnail: View {
     let url: URL?
     var height: CGFloat = 100
@@ -36,12 +48,18 @@ struct PhotoThumbnail: View {
         .accessibilityHidden(true)
         .task(id: url) {
             guard let url else { image = nil; return }
+            let cacheKey = "\(url.path):700"
+            if let cached = PhotoThumbnailCache.shared.image(for: cacheKey) {
+                image = cached
+                return
+            }
             image = nil
             let decoded = await Task.detached(priority: .utility) {
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 700, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil as UIImage? }
                 return UIImage(cgImage: cg)
             }.value
             guard !Task.isCancelled else { return }
+            if let decoded { PhotoThumbnailCache.shared.set(decoded, for: cacheKey) }
             image = decoded
         }
     }
@@ -66,18 +84,29 @@ struct LibraryView: View {
                         Button("试做一篇示例") { Task { if let id = await model.makeSample() { path.append(id) } } }.buttonStyle(.bordered).frame(minHeight: 44)
                     }
                     ForEach(model.projects) { project in
-                        NavigationLink(value: project.id) {
-                            HStack(spacing: 16) {
-                                PhotoThumbnail(url: project.photos.first.flatMap { model.file($0.file, project: project.id) }, height: 90).frame(width: 92)
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(project.title).font(.headline).foregroundStyle(.primary)
-                                    Text("\(project.photos.count) 张照片 · \(project.outputs.count) 个成果").font(.caption).foregroundStyle(.secondary)
-                                    Text(project.modified, style: .date).font(.caption2).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            NavigationLink(value: project.id) {
+                                HStack(spacing: 16) {
+                                    PhotoThumbnail(url: project.photos.first.flatMap { model.file($0.file, project: project.id) }, height: 90).frame(width: 92)
+                                    VStack(alignment: .leading, spacing: 7) {
+                                        Text(project.title).font(.headline).foregroundStyle(.primary)
+                                        Text("\(project.photos.count) 张照片 · \(project.outputs.count) 个成果").font(.caption).foregroundStyle(.secondary)
+                                        Text(project.modified, style: .date).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                            }.padding(12).background(.background, in: RoundedRectangle(cornerRadius: 16))
-                        }.buttonStyle(.plain).contextMenu {
+                            }.buttonStyle(.plain)
+                            Menu {
+                                Button("删除这篇日记", role: .destructive) { deleting = project }
+                                    .disabled(model.locked(project.id))
+                            } label: {
+                                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("管理日记 \(project.title)")
+                        }
+                        .padding(12).background(.background, in: RoundedRectangle(cornerRadius: 16))
+                        .contextMenu {
                             Button("删除这篇日记", role: .destructive) { deleting = project }
                                 .disabled(model.locked(project.id))
                         }
@@ -103,6 +132,7 @@ struct LibraryView: View {
             }
             .confirmationDialog("删除“\(deleting?.title ?? "")”？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button("删除日记与 App 内的素材", role: .destructive) { if let id = deleting?.id { Task { await model.removeProject(id) } }; deleting = nil }
+                Button("取消", role: .cancel) {}
             } message: { Text("系统图库中的原件不受影响。请先导出需要保留的草稿备份。") }
             .fileImporter(isPresented: $backupImport, allowedContentTypes: [.folder, .package]) { result in
                 switch result {

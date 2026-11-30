@@ -50,6 +50,13 @@ final class AppModel: ObservableObject {
     func project(_ id: UUID) -> DiaryProject? { projects.first { $0.id == id } }
     func file(_ relative: String, project: UUID) -> URL? { try? ProjectRepository.safeFile(relative, in: directory(project)) }
     func locked(_ id: UUID) -> Bool { loading || rendering || importing || backupStatus != nil || captionProject != nil }
+    func activityMessage(for id: UUID) -> String? {
+        if rendering, renderingProject != id { return "另一篇日记正在制作。完成后可继续编辑这篇日记。" }
+        if let captionProject, captionProject != id { return "另一篇日记正在生成旁白。完成后可继续编辑这篇日记。" }
+        if importing { return "正在导入素材。完成后可继续编辑这篇日记。" }
+        if let backupStatus { return "\(backupStatus)。完成后可继续编辑这篇日记。" }
+        return nil
+    }
 
     func load() async {
         defer { loading = false }
@@ -72,7 +79,7 @@ final class AppModel: ObservableObject {
     }
 
     func create() async -> UUID? {
-        guard !loading, !rendering, !importing, captionProject == nil else { notice = "请等当前任务结束后再新建日记。"; return nil }
+        guard !loading, !rendering, !importing, backupStatus == nil, captionProject == nil else { notice = "请等当前任务结束后再新建日记。"; return nil }
         let project = DiaryProject()
         do { try await repository.save(project); projects.insert(project, at: 0); return project.id }
         catch { notice = error.localizedDescription; return nil }
@@ -192,7 +199,7 @@ final class AppModel: ObservableObject {
     }
 
     private func applyBeats(from url: URL, file: String, into id: UUID) async {
-        let features = await Task.detached(priority: .utility) { BeatAnalysis.analyze(url) }.value
+        let features = await Task.detached(priority: .utility) { await BeatAnalysis.analyze(url) }.value
         guard !Task.isCancelled, var current = project(id), current.audio?.file == file else { return }
         guard current.revision < ProjectValidation.maximumRevision - 1 else { return }
         current.beatTimes = features.times
@@ -210,6 +217,7 @@ final class AppModel: ObservableObject {
             latest.beatEnergy = features.energy
             latest.beatOnset = features.onset
             latest.beatLowOnset = features.lowOnset
+            latest.revision = max(latest.revision, current.revision)
             if let i = projects.firstIndex(where: { $0.id == id }) { projects[i] = latest }
         } catch { }
     }
@@ -231,7 +239,7 @@ final class AppModel: ObservableObject {
     }
 
     func export(_ id: UUID, video: Bool, stillIndex: Int = 0, plan: RenderPlan? = nil) {
-        guard !rendering, !importing, backupStatus == nil, let snapshot = project(id) else { return }
+        guard !locked(id), let snapshot = project(id) else { return }
         let resolvedPlan: RenderPlan
         do { resolvedPlan = try plan ?? RenderPlan(project: snapshot, still: !video) }
         catch { notice = error.localizedDescription; return }
@@ -270,7 +278,7 @@ final class AppModel: ObservableObject {
                 let output = OutputVersion(file: relative, title: snapshot.title + (video ? " · 影像" : " · 静态图"), video: video, duration: video ? resolvedPlan.duration : 0, revision: snapshot.revision)
                 try await repository.writeJob(ExportJob(projectID: id, revision: snapshot.revision, temporaryFile: partial, completed: output))
                 try FileManager.default.moveItem(at: temporary, to: final)
-                var completed = snapshot
+                var completed = project(id) ?? snapshot
                 completed.outputs.append(output)
                 completed.revision += 1
                 completed.modified = Date()

@@ -53,7 +53,7 @@ struct KisekiApp: App {
                 .onChange(of: model.statusMessage) { _, message in
                     if let message { UIAccessibility.post(notification: .announcement, argument: message) }
                 }
-                .alert("kiseki", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+                .alert("操作未完成", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
                     Button("知道了", role: .cancel) { model.notice = nil }
                 } message: { Text(model.notice ?? "") }
         }

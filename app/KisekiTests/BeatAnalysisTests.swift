@@ -2,17 +2,17 @@ import XCTest
 @testable import Kiseki
 
 final class BeatAnalysisTests: XCTestCase {
-    func testMissingFileReturnsEmpty() {
+    func testMissingFileReturnsEmpty() async {
         let url = URL(fileURLWithPath: "/tmp/kiseki-missing-\(UUID().uuidString).m4a")
-        let features = BeatAnalysis.analyze(url)
+        let features = await BeatAnalysis.analyze(url)
         XCTAssertTrue(features.times.isEmpty)
         XCTAssertTrue(features.energy.isEmpty)
         XCTAssertTrue(features.onset.isEmpty)
         XCTAssertTrue(features.lowOnset.isEmpty)
     }
 
-    func testEmptyURLReturnsEmpty() {
-        let features = BeatAnalysis.analyze(URL(fileURLWithPath: ""))
+    func testEmptyURLReturnsEmpty() async {
+        let features = await BeatAnalysis.analyze(URL(fileURLWithPath: ""))
         XCTAssertTrue(features.times.isEmpty)
     }
 

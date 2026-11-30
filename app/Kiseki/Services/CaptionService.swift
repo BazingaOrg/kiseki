@@ -26,7 +26,7 @@ struct CaptionService {
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 || http.statusCode == 403 { throw DiaryError.message("旁白服务未接受这份 Key，请在设置中检查。") }
             if http.statusCode == 429 { throw DiaryError.message("旁白请求过于频繁，请稍后重试。") }
-            throw DiaryError.message("旁白服务暂时不可用（\(http.statusCode)）。已有旁白仍可用于制作。")
+            throw DiaryError.message("旁白服务暂时不可用。已有旁白仍可用于制作。")
         }
         var data = Data()
         for try await byte in bytes {

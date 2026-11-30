@@ -142,6 +142,26 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testActivityMessageIdentifiesTasksFromAnotherProject() throws {
+        let model = AppModel()
+        let current = UUID()
+        let other = UUID()
+        model.rendering = true
+        model.renderingProject = other
+        XCTAssertNil(model.activityMessage(for: other))
+        let exportMessage = try XCTUnwrap(model.activityMessage(for: current))
+        XCTAssertTrue(exportMessage.contains("另一篇日记"))
+        XCTAssertTrue(exportMessage.contains("制作"))
+        model.rendering = false
+        model.renderingProject = nil
+        model.captionProject = other
+        XCTAssertNil(model.activityMessage(for: other))
+        let captionMessage = try XCTUnwrap(model.activityMessage(for: current))
+        XCTAssertTrue(captionMessage.contains("另一篇日记"))
+        XCTAssertTrue(captionMessage.contains("生成旁白"))
+    }
+
+    @MainActor
     func testCaptionLyricsExifRenderTogetherAcrossTemplatesAndFormats() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

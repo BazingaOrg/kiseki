@@ -17,9 +17,9 @@ enum BeatAnalysis {
     static let minimumDuration = 8.0
     static let minimumBeats = 4
 
-    static func analyze(_ url: URL) -> Features {
+    static func analyze(_ url: URL) async -> Features {
         guard !url.path.isEmpty, FileManager.default.fileExists(atPath: url.path) else { return empty }
-        guard let samples = read(url) else { return empty }
+        guard let samples = await read(url) else { return empty }
         return analyze(samples: samples, sampleRate: sampleRate)
     }
 
@@ -165,10 +165,10 @@ enum BeatAnalysis {
         }
     }
 
-    private static func read(_ url: URL) -> [Float]? {
+    private static func read(_ url: URL) async -> [Float]? {
         do {
             let asset = AVURLAsset(url: url)
-            guard let track = asset.tracks(withMediaType: .audio).first else { return nil }
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return nil }
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM,

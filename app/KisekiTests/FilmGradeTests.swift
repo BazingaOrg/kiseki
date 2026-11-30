@@ -19,7 +19,22 @@ final class FilmGradeTests: XCTestCase {
     func testUnknownRollLeavesPixelsUnchanged() {
         let red = solidRed()
         XCTAssertTrue(FilmGrade.apply(red, roll: "not-a-roll", strength: 1) === red)
-        XCTAssertEqual(sample(red).r, sample(FilmGrade.apply(red, roll: "acros", strength: 1)).r)
+        XCTAssertEqual(sample(red).r, sample(FilmGrade.apply(red, roll: "unknown-legacy-roll", strength: 1)).r)
+    }
+
+    func testCuratedBrandRollsGradePixels() {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let swatch = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40), format: format).image { context in
+            UIColor(red: 0.7, green: 0.45, blue: 0.35, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        let base = sample(swatch)
+        for roll in ["acros", "street-positive", "leica-monochrom", "hasselblad-hncs", "hasselblad-xpan"] {
+            let graded = sample(FilmGrade.apply(swatch, roll: roll, strength: 1))
+            XCTAssertTrue(base.r != graded.r || base.g != graded.g || base.b != graded.b, "Expected \(roll) to grade pixels")
+        }
     }
 
     func testLegacyDiarySettingsDecodeFilmRollAsOriginal() throws {

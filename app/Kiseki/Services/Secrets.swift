@@ -50,6 +50,6 @@ enum Secrets {
     }
 
     private static func keychainError(_ status: OSStatus) -> DiaryError {
-        .message("钥匙串操作失败（\(status)）。请解锁设备后重试。")
+        .message("钥匙串操作失败。请解锁设备后重试。")
     }
 }

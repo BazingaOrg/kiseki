@@ -2,6 +2,22 @@ import CoreText
 import UIKit
 
 enum SignatureStroke {
+    private struct CacheKey: Hashable {
+        let text: String
+        let fontName: String
+        let fontSize: Int
+        let midX: Int
+        let midY: Int
+    }
+
+    private struct CachedLayout {
+        let pieces: [Piece]
+        let total: CGFloat
+    }
+
+    private static let lock = NSLock()
+    private static var cache: [CacheKey: CachedLayout] = [:]
+
     static func draw(_ text: String, in rect: CGRect, fontSize: CGFloat, progress: CGFloat, color: UIColor, context: CGContext) -> Bool {
         if text.isEmpty { return true }
         let hasHan = text.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
@@ -9,14 +25,33 @@ enum SignatureStroke {
         guard let uiFont = UIFont(name: name, size: fontSize) else { return false }
         if progress <= 0 { return true }
 
-        let attributes: [NSAttributedString.Key: Any] = [.font: uiFont]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        let origin = CGPoint(x: rect.midX - width / 2, y: rect.midY + (ascent - descent) / 2)
-        let pieces = strokePieces(line: line, origin: origin)
-        let total = pieces.reduce(CGFloat.zero) { $0 + $1.length }
+        let key = CacheKey(text: text, fontName: name, fontSize: Int((fontSize * 10).rounded()), midX: Int((rect.midX * 2).rounded()), midY: Int((rect.midY * 2).rounded()))
+        let layout: CachedLayout = {
+            lock.lock()
+            if let existing = cache[key] {
+                lock.unlock()
+                return existing
+            }
+            lock.unlock()
+
+            let attributes: [NSAttributedString.Key: Any] = [.font: uiFont]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+            let origin = CGPoint(x: rect.midX - width / 2, y: rect.midY + (ascent - descent) / 2)
+            let pieces = strokePieces(line: line, origin: origin)
+            let total = pieces.reduce(CGFloat.zero) { $0 + $1.length }
+            let created = CachedLayout(pieces: pieces, total: total)
+
+            lock.lock()
+            if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = created
+            lock.unlock()
+            return created
+        }()
+        let pieces = layout.pieces
+        let total = layout.total
         guard total > 0 else { return true }
 
         context.saveGState()

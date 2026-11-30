@@ -6,7 +6,7 @@ struct PhotoCut: Equatable {
     let hard: Bool
 }
 
-private let hardCutScore = 0.55
+private let hardCutScore = 0.62
 private let neg = -1e100
 
 func planPhotoCuts(
@@ -27,10 +27,12 @@ func planPhotoCuts(
     let prepared = prepareBeats(beatTimes, energy: energy, onset: onset, lowOnset: lowOnset, duration: duration)
     let times = prepared.times
     let scores = prepared.scores
+    let loud = prepared.loud
     let need = nPhotos - 1
     let interval = beatInterval(times)
     let bar = interval * 4
     let lines = lyricSpans ?? []
+    let useDynamic = energy != nil
 
     func place(count: Int, gap rawGap: Double) -> [(Double, Double)]? {
         let gap = max(rawGap, 1e-3)
@@ -38,9 +40,10 @@ func planPhotoCuts(
         let cap = lastCap(duration: duration, minGap: gap, notAfter: notAfter, headOffset: headOffset, nPhotos: nPhotos)
         if count < 1 || firstLower + Double(count - 1) * gap > cap + 1e-9 { return nil }
         let target = max((duration - headOffset) / Double(nPhotos), gap)
-        let ideals = (1...count).map { index in
-            headOffset + Double(index) * (duration - headOffset) / Double(nPhotos)
-        }
+        let ideals = (useDynamic ? dynamicSwitchIdeals(duration: duration, nPhotos: count + 1, beats: times, energy: loud, headOffset: headOffset) : nil)
+            ?? (1...count).map { index in
+                headOffset + Double(index) * (duration - headOffset) / Double(count + 1)
+            }
         return search(
             times: times,
             scores: scores,
@@ -87,15 +90,9 @@ func planPhotoCuts(
         )
     }
     let selected = chosen ?? []
-    let quantized = quantize(selected.map(\.0), fps: fps, duration: duration)
-    var byTime: [Double: Double] = [:]
-    for pair in selected { byTime[pair.0] = pair.1 }
-    return quantized.map { time in
-        var score = byTime[time] ?? 0
-        if score == 0, let nearest = byTime.keys.min(by: { abs($0 - time) < abs($1 - time) }), abs(nearest - time) <= 1 / Double(max(fps, 1)) {
-            score = byTime[nearest] ?? 0
-        }
-        return PhotoCut(time: time, score: score, hard: score >= hardCutScore)
+    let quantized = quantize(selected, fps: fps, duration: duration, startOffset: startOffset)
+    return quantized.map { time, score in
+        PhotoCut(time: time, score: score, hard: score >= hardCutScore)
     }
 }
 
@@ -133,7 +130,7 @@ private func prepareBeats(
     onset: [Double]?,
     lowOnset: [Double]?,
     duration: Double
-) -> (times: [Double], scores: [Double]) {
+) -> (times: [Double], scores: [Double], loud: [Double]) {
     var kept: [Double: Int] = [:]
     for (index, raw) in beatTimes.enumerated() {
         let time = Double(raw)
@@ -151,7 +148,7 @@ private func prepareBeats(
         attack = loud
     }
     let low = times.map { unitAt(lowOnset, kept[$0]!, 0.0) }
-    return (times, beatScores(times: times, loud: loud, attack: attack, low: low, bar: beatInterval(times) * 4))
+    return (times, beatScores(times: times, loud: loud, attack: attack, low: low, bar: beatInterval(times) * 4), loud)
 }
 
 private func unitAt(_ values: [Double]?, _ index: Int, _ defaultValue: Double) -> Double {
@@ -159,6 +156,82 @@ private func unitAt(_ values: [Double]?, _ index: Int, _ defaultValue: Double) -
     let value = values[index]
     if !value.isFinite { return defaultValue }
     return min(1, max(0, value))
+}
+
+private func dominantBarPhase(times: [Double], accent: [Double], interval: Double) -> Int? {
+    let count = times.count
+    guard count >= 8, interval > 0 else { return nil }
+    var phaseSums = [0.0, 0.0, 0.0, 0.0]
+    var phaseCounts = [0, 0, 0, 0]
+    for (index, value) in accent.enumerated() {
+        let phase = index % 4
+        phaseSums[phase] += value
+        phaseCounts[phase] += 1
+    }
+    let means = (0..<4).map { phaseSums[$0] / Double(max(phaseCounts[$0], 1)) }
+    let bestPhase = (0..<4).max(by: { means[$0] < means[$1] }) ?? 0
+    let avg = means.reduce(0, +) / 4
+    guard means[bestPhase] > avg + 0.05 else { return nil }
+    let strongHits = stride(from: bestPhase, to: count, by: 4).filter { accent[$0] > avg + 0.15 }.count
+    return strongHits >= 2 ? bestPhase : nil
+}
+
+private func dynamicSwitchIdeals(duration: Double, nPhotos: Int, beats: [Double], energy: [Double], headOffset: Double) -> [Double]? {
+    let span = duration - headOffset
+    guard nPhotos > 1, span > 0, !beats.isEmpty, beats.count == energy.count else { return nil }
+    let weights = energy.map { 0.65 + 0.7 * min(1, max(0, $0)) }
+    let minW = weights.min() ?? 1
+    let maxW = weights.max() ?? 1
+    guard maxW - minW > 1e-4 else { return nil }
+    var starts: [Double] = [headOffset]
+    var ends: [Double] = []
+    var segWeights: [Double] = []
+    for (index, beat) in beats.enumerated() {
+        let next = index + 1 < beats.count ? beats[index + 1] : duration
+        let s = max(headOffset, beat)
+        let e = min(duration, next)
+        guard e > s else { continue }
+        if s > starts.last! {
+            ends.append(s)
+            segWeights.append(1.0)
+            starts.append(s)
+        }
+        ends.append(e)
+        segWeights.append(weights[index])
+        starts.append(e)
+    }
+    if starts.last! < duration {
+        ends.append(duration)
+        segWeights.append(1.0)
+    }
+    let count = ends.count
+    guard count > 0 else { return nil }
+    var cum: [Double] = [0]
+    for i in 0..<count {
+        cum.append(cum[i] + (ends[i] - starts[i]) * segWeights[i])
+    }
+    let totalMass = cum.last ?? 0
+    guard totalMass > 0 else { return nil }
+    var rawIdeals: [Double] = []
+    var cursor = 0
+    for k in 1..<nPhotos {
+        let targetMass = totalMass * Double(k) / Double(nPhotos)
+        while cursor + 1 < count && cum[cursor + 1] < targetMass { cursor += 1 }
+        let segMass = cum[cursor + 1] - cum[cursor]
+        let frac = segMass > 0 ? min(1, max(0, (targetMass - cum[cursor]) / segMass)) : 0
+        rawIdeals.append(starts[cursor] + frac * (ends[cursor] - starts[cursor]))
+    }
+    let avg = span / Double(nPhotos)
+    var intervals = zip([headOffset] + rawIdeals, rawIdeals + [duration]).map { max(0.6 * avg, min(1.6 * avg, $1 - $0)) }
+    let sum = intervals.reduce(0, +)
+    if sum > 0 { intervals = intervals.map { $0 * span / sum } }
+    var ideals: [Double] = []
+    var t = headOffset
+    for interval in intervals.dropLast() {
+        t += interval
+        ideals.append(t)
+    }
+    return ideals
 }
 
 private func beatScores(times: [Double], loud: [Double], attack: [Double], low: [Double], bar: Double) -> [Double] {
@@ -169,22 +242,31 @@ private func beatScores(times: [Double], loud: [Double], attack: [Double], low: 
             rise.append(max(0, loud[index] - loud[index - 1]))
         }
     }
+    let accent = (0..<count).map { 0.6 * attack[$0] + 0.4 * low[$0] + 0.25 * rise[$0] }
+    let phase = dominantBarPhase(times: times, accent: accent, interval: bar > 0 ? bar / 4 : 0)
     var local = Array(repeating: 0.0, count: count)
     if count > 0, bar > 0 {
+        let origin = phase.map { times[$0] } ?? times[0]
         var bins: [Int: [Int]] = [:]
-        let origin = times[0]
         for (index, time) in times.enumerated() {
-            bins[Int((time - origin) / bar), default: []].append(index)
+            bins[Int(floor((time - origin) / bar)), default: []].append(index)
         }
         for group in bins.values {
             let best = maxIndex(group) { item in
-                0.6 * attack[item] + 0.4 * low[item] + 0.25 * rise[item]
+                accent[item] + (phase != nil && item % 4 == phase! ? 0.12 : 0)
             }
             local[best] = 1
         }
     }
     return (0..<count).map { index in
-        0.35 * local[index] + 0.30 * attack[index] + 0.20 * low[index] + 0.15 * rise[index]
+        min(
+            1,
+            0.35 * local[index]
+                + 0.30 * attack[index]
+                + 0.20 * low[index]
+                + 0.15 * rise[index]
+                + (phase != nil && index % 4 == phase! ? 0.08 : 0)
+        )
     }
 }
 
@@ -282,10 +364,11 @@ private func search(
     }
     let endRow = need - 1
     var bestIndex = 0
-    var bestScore = dp[endRow][0]
+    var bestScore = dp[endRow][0] > neg / 2 ? dp[endRow][0] - 1.2 * gapCost(duration - cands[0].0, target) : neg
     for item in 1..<count {
-        if dp[endRow][item] > bestScore {
-            bestScore = dp[endRow][item]
+        let candidateScore = dp[endRow][item] > neg / 2 ? dp[endRow][item] - 1.2 * gapCost(duration - cands[item].0, target) : neg
+        if candidateScore > bestScore {
+            bestScore = candidateScore
             bestIndex = item
         }
     }
@@ -332,19 +415,20 @@ private func fallback(
     return points
 }
 
-private func quantize(_ times: [Double], fps: Int, duration: Double) -> [Double] {
-    if fps <= 0 { return times }
+private func quantize(_ points: [(Double, Double)], fps: Int, duration: Double, startOffset: Double = 0) -> [(Double, Double)] {
+    if fps <= 0 { return points }
     let frame = 1 / Double(fps)
-    var quantized: [Double] = []
-    var previous = 0.0
-    for time in times {
+    let metaDuration = (duration * 1000).rounded() / 1000
+    var quantized: [(Double, Double)] = []
+    var previous = startOffset
+    for (time, score) in points {
         var snapped = time * Double(fps)
         snapped = snapped.rounded(.toNearestOrEven) / Double(fps)
         if snapped <= previous {
             snapped = ((previous + frame) * Double(fps)).rounded(.toNearestOrEven) / Double(fps)
         }
-        if snapped >= duration { break }
-        quantized.append(snapped)
+        if snapped >= duration || (snapped * 1000).rounded() / 1000 >= metaDuration { break }
+        quantized.append((snapped, score))
         previous = snapped
     }
     return quantized

@@ -5,6 +5,7 @@ actor ProjectRepository {
     private let encoder: JSONEncoder
     private let decoder = JSONDecoder()
     private var removed = Set<UUID>()
+    private var savedRevisions: [UUID: Int] = [:]
 
     init(root: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("projects", isDirectory: true)) {
         self.root = root
@@ -68,6 +69,7 @@ actor ProjectRepository {
                         try FileManager.default.removeItem(at: journal)
                     }
                 }
+                savedRevisions[project.id] = project.revision
                 projects.append(project)
             } catch { failures.append("有一个作品未能读取：\(directory.lastPathComponent.prefix(8))。原文件已保留。") }
         }
@@ -92,13 +94,23 @@ actor ProjectRepository {
         let directory = directory(project.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let manifest = directory.appendingPathComponent("manifest.json")
-        if let data = try? Data(contentsOf: manifest), let current = try? decoder.decode(DiaryProject.self, from: data) {
+        if let knownRevision = savedRevisions[project.id] {
+            if knownRevision > project.revision { return }
+            if knownRevision == project.revision,
+               let data = try? Data(contentsOf: manifest),
+               let current = try? decoder.decode(DiaryProject.self, from: data),
+               current != project {
+                throw DiaryError.message("作品已在其他任务中更新，请重新载入后再保存。")
+            }
+        } else if let data = try? Data(contentsOf: manifest), let current = try? decoder.decode(DiaryProject.self, from: data) {
+            savedRevisions[project.id] = current.revision
             if current.revision > project.revision { return }
             if current.revision == project.revision, current != project {
                 throw DiaryError.message("作品已在其他任务中更新，请重新载入后再保存。")
             }
         }
         try encoder.encode(project).write(to: manifest, options: .atomic)
+        savedRevisions[project.id] = project.revision
     }
 
     func writeJob(_ job: ExportJob) throws {
@@ -110,7 +122,7 @@ actor ProjectRepository {
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 
-    func delete(_ id: UUID) throws { try FileManager.default.removeItem(at: directory(id)); removed.insert(id) }
+    func delete(_ id: UUID) throws { try FileManager.default.removeItem(at: directory(id)); removed.insert(id); savedRevisions.removeValue(forKey: id) }
 
     func cleanUnused(_ projects: [DiaryProject]) throws -> Int64 {
         var freed = try reclaimInterruptedImports()

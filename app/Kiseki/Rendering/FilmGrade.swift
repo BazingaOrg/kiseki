@@ -6,20 +6,37 @@ enum FilmGrade {
     struct Roll: Identifiable, Equatable, Sendable {
         var id: String
         var name: String
+        var maker: String
         var desc: String
     }
 
+    static let makerOrder = ["富士", "理光", "徕卡", "哈苏", "特色"]
+
     static let rolls: [Roll] = [
-        Roll(id: "original", name: "原片", desc: "不处理，保留照片原本的色彩。"),
-        Roll(id: "classic-chrome", name: "经典铬", desc: "饱和度低、阴影偏硬，红色收敛、天空偏青。纪实杂志的味道。"),
-        Roll(id: "classic-neg", name: "怀旧负片", desc: "阴影带青、高光微微泛品红，反差偏硬。像九十年代冲印店洗出来的照片。"),
-        Roll(id: "velvia", name: "浓彩正片", desc: "饱和与反差都拉满。拍人会过头，拍山、海、日落刚刚好。"),
-        Roll(id: "astia", name: "柔和人像", desc: "肤色干净柔和，高光不刺眼，颜色准确但不寡淡。拍人最省心。"),
-        Roll(id: "eterna", name: "电影青调", desc: "影调平缓、饱和度低，暗部带一点青。适合有情绪的画面。"),
+        Roll(id: "original", name: "原片", maker: "原片", desc: "不处理，保留照片原本的色彩。"),
+        Roll(id: "classic-chrome", name: "经典铬", maker: "富士", desc: "饱和度低、阴影偏硬，红色收敛、天空偏青。纪实杂志的味道。"),
+        Roll(id: "classic-neg", name: "怀旧负片", maker: "富士", desc: "阴影带青、高光微微泛品红，反差偏硬。像九十年代冲印店洗出来的照片。"),
+        Roll(id: "velvia", name: "浓彩正片", maker: "富士", desc: "饱和与反差都拉满。拍人会过头，拍山、海、日落刚刚好。"),
+        Roll(id: "astia", name: "柔和人像", maker: "富士", desc: "肤色干净柔和，高光不刺眼，颜色准确但不寡淡。拍人最省心。"),
+        Roll(id: "eterna", name: "电影青调", maker: "富士", desc: "影调平缓、饱和度低，暗部带一点青。适合有情绪的画面。"),
+        Roll(id: "acros", name: "细腻黑白", maker: "富士", desc: "颗粒极细，中间调层次丰富，绿色会变得偏暗。安静耐看的黑白。"),
+        Roll(id: "street-positive", name: "街头正片", maker: "理光", desc: "饱和、硬朗，蓝色偏青，暗部压得很实。晴天扫街很好用。"),
+        Roll(id: "street-negative", name: "街头负片", maker: "理光", desc: "低反差、偏冷、轻微褪色，像隔着一层薄雾看城市。"),
+        Roll(id: "high-contrast-bw", name: "高反差黑白", maker: "理光", desc: "浓黑和亮白之间几乎没有过渡，粗粝、有力量。"),
+        Roll(id: "mellow-classic", name: "醇厚经典", maker: "徕卡", desc: "偏暖，红色浓郁，反差扎实，四角微微压暗。"),
+        Roll(id: "leica-monochrom", name: "徕卡黑白", maker: "徕卡", desc: "暗部深邃、高光通透，银盐般的细腻灰阶层次。适合纪实与建筑光影。"),
+        Roll(id: "hasselblad-hncs", name: "哈苏自然色", maker: "哈苏", desc: "色彩准确通透，高光柔顺不刺眼，肤色与天空过渡极自然。中画幅的干净质感。"),
+        Roll(id: "hasselblad-xpan", name: "宽幅纪实", maker: "哈苏", desc: "克制的暖金高光与微青阴影，反差沉稳。旅行与城市黄昏很有故事感。"),
+        Roll(id: "night-800t", name: "夜色电影", maker: "特色", desc: "为灯光平衡的电影胶片。夜里路灯和霓虹迷人，白天整体偏蓝。"),
+        Roll(id: "disposable", name: "一次性相机", maker: "特色", desc: "闪光把中间打亮、四角压暗，偏暖。聚会和旅行的味道。"),
     ]
 
     static func name(of id: String) -> String {
         rolls.first(where: { $0.id == id })?.name ?? "原片"
+    }
+
+    static func roll(of id: String) -> Roll {
+        rolls.first(where: { $0.id == id }) ?? rolls[0]
     }
 
     static func apply(_ image: UIImage, roll: String, strength: Double) -> UIImage {
@@ -40,7 +57,7 @@ enum FilmGrade {
             output = mix.outputImage ?? output
         }
         guard let cg = context.createCGImage(output, from: input.extent) else { return image }
-        return UIImage(cgImage: cg, scale: image.scale, orientation: .up)
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
     }
 
     private static let lock = NSLock()
@@ -135,6 +152,59 @@ enum FilmGrade {
             shT: SIMD3(-0.02, 0.01, 0.02), hiT: SIMD3(0.01, 0.005, -0.005),
             hueS: [0.85, 0.85, 0.85, 1, 0.9, 0.85],
             hueH: [0, 0, 10, 0, -6, 0]
+        ),
+        "acros": ColorParams(
+            con: 1.2, black: 0.01,
+            mono: 1, monoMix: SIMD3(0.25, 0.6, 0.15)
+        ),
+        "street-positive": ColorParams(
+            con: 1.35, sat: 1.26, satSh: 1.1,
+            shT: SIMD3(-0.02, 0, 0.03), hiT: SIMD3(0.02, 0.01, -0.02),
+            hueS: [1.15, 1.1, 0.95, 1.15, 1.2, 1],
+            hueH: [-3, -4, 6, 0, -8, 0]
+        ),
+        "street-negative": ColorParams(
+            temp: -0.15, con: 0.84, black: 0.05, white: 0.96, sat: 0.78,
+            shT: SIMD3(-0.01, 0.01, 0.03), hiT: SIMD3(0, 0.01, 0.01),
+            hueS: [0.9, 0.85, 0.8, 1, 0.95, 0.9]
+        ),
+        "high-contrast-bw": ColorParams(
+            con: 1.9, piv: 0.5,
+            mono: 1, monoMix: SIMD3(0.35, 0.55, 0.1)
+        ),
+        "mellow-classic": ColorParams(
+            temp: 0.1, con: 1.25, black: 0.01, sat: 1.05,
+            shT: SIMD3(0.005, 0, -0.01), hiT: SIMD3(0.02, 0.01, -0.01),
+            hueS: [1.18, 1.05, 0.9, 0.95, 0.95, 1.05],
+            hueH: [2, -3, 6, 0, 0, 0],
+            hueL: [-0.03, 0, -0.02, 0, -0.03, 0]
+        ),
+        "leica-monochrom": ColorParams(
+            con: 1.32, piv: 0.46, black: 0.008, white: 0.99,
+            mono: 1, monoMix: SIMD3(0.3, 0.58, 0.12)
+        ),
+        "hasselblad-hncs": ColorParams(
+            temp: 0.02, con: 1.04, piv: 0.48, black: 0.005, white: 0.985, sat: 0.98, satHi: 0.86,
+            shT: SIMD3(0, 0.002, 0.006), hiT: SIMD3(0.008, 0.005, 0),
+            hueS: [0.98, 0.96, 0.92, 1.02, 1.02, 0.96],
+            hueH: [1, -2, 5, 0, -2, 0],
+            hueL: [0.015, 0.02, -0.01, 0, -0.01, 0]
+        ),
+        "hasselblad-xpan": ColorParams(
+            temp: 0.09, con: 1.16, piv: 0.45, black: 0.02, white: 0.96, sat: 0.88, satHi: 0.84,
+            shT: SIMD3(-0.01, 0.005, 0.016), hiT: SIMD3(0.022, 0.012, -0.012),
+            hueS: [1.02, 0.95, 0.85, 0.95, 0.92, 0.92],
+            hueH: [2, -3, 8, 0, -5, 0],
+            hueL: [-0.01, 0.01, -0.02, 0, -0.02, 0]
+        ),
+        "night-800t": ColorParams(
+            temp: -0.55, tint: 0.02, con: 1.1, black: 0.03, sat: 1.05,
+            shT: SIMD3(-0.01, 0.005, 0.03), hiT: SIMD3(0.01, 0, 0)
+        ),
+        "disposable": ColorParams(
+            exp: 0.15, temp: 0.18, con: 1.12, black: 0.035, sat: 1.1,
+            hiT: SIMD3(0.03, 0.015, -0.02),
+            hueS: [1.1, 1.1, 1, 1, 1, 1]
         ),
     ]
 

@@ -1,8 +1,9 @@
 import Foundation
 
 struct LyricsParser {
+    private static let expression = try! NSRegularExpression(pattern: "\\[(\\d{1,3}):(\\d{2}(?:\\.\\d{1,3})?)\\]")
+
     static func parse(_ text: String) -> [LyricLine] {
-        let expression = try! NSRegularExpression(pattern: "\\[(\\d{1,3}):(\\d{2}(?:\\.\\d{1,3})?)\\]")
         var lines: [LyricLine] = []
         for source in text.components(separatedBy: .newlines) {
             let range = NSRange(source.startIndex..., in: source)

@@ -30,21 +30,23 @@ struct PhotoDetailView: View {
                             .padding(8)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                             .accessibilityLabel("为这张照片留一句话")
-                        Text("\(caption.count) / 30").font(.caption).foregroundStyle(caption.count > 30 ? .red : .secondary)
+                        Text("\(caption.count) / 30").font(.caption).foregroundStyle(caption.count > 30 ? Color.red : .secondary)
                         Button("保存文字") { saveText() }
                             .buttonStyle(.borderedProminent)
-                            .disabled(caption.count > 30 || model.locked(projectID))
+                            .disabled(caption.count > 30 || hint.count > 40 || model.locked(projectID))
                             .detailButtonHitTarget()
                         TextField("给 AI 的线索：人物、地点等（选填）", text: $hint).textFieldStyle(.roundedBorder)
+                        Text("\(hint.count) / 40").font(.caption).foregroundStyle(hint.count > 40 ? Color.red : .secondary)
                         Button(photo.caption.isEmpty ? "生成图片旁白" : "重新生成旁白") { consent = true }
-                            .disabled(model.locked(projectID))
+                            .disabled(caption.count > 30 || hint.count > 40 || model.locked(projectID))
                             .detailButtonHitTarget()
                         Text("重写会替换这张照片已保存的旁白。已有文字不需要 API Key。").font(.footnote).foregroundStyle(.secondary)
                         Button("导出这张静态图") {
+                            guard saveChanges() else { return }
                             if let i = project?.photos.firstIndex(where: { $0.id == photoID }) { model.export(projectID, video: false, stillIndex: i); dismiss() }
                         }
                         .buttonStyle(.bordered)
-                        .disabled(model.locked(projectID))
+                        .disabled(caption.count > 30 || hint.count > 40 || model.locked(projectID))
                         .detailButtonHitTarget()
                         Button("从本作品移除照片", role: .destructive) { remove = true }
                             .disabled(model.locked(projectID))
@@ -59,7 +61,7 @@ struct PhotoDetailView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { if hasChanges { saveText() } else { dismiss() } }
-                        .disabled(hasChanges && (caption.count > 30 || model.locked(projectID)))
+                        .disabled(hasChanges && (caption.count > 30 || hint.count > 40 || model.locked(projectID)))
                 }
             }
             .interactiveDismissDisabled(hasChanges)
@@ -69,22 +71,34 @@ struct PhotoDetailView: View {
                 Button("继续编辑", role: .cancel) {}
             } message: { Text("已修改的旁白或线索尚未保存。") }
             .confirmationDialog("生成图片旁白？", isPresented: $consent) {
-                Button("发送缩小预览并生成") { model.generateCaptions(projectID, photoID: photoID, hint: hint); dismiss() }
-                    .disabled(model.locked(projectID))
-            } message: { Text("缩小后的照片预览会发送给 DeepSeek，原图不会上传。重写会替换已保存的文字。") }
+                Button("发送缩小预览并生成") {
+                    guard saveChanges() else { return }
+                    model.generateCaptions(projectID, photoID: photoID, hint: hint)
+                    dismiss()
+                }
+                    .disabled(caption.count > 30 || hint.count > 40 || model.locked(projectID))
+                Button("取消", role: .cancel) {}
+            } message: { Text("缩小后的照片预览及你填写的文字线索会发送给 DeepSeek，原图不会上传。重写会替换已保存的文字。") }
             .confirmationDialog("只从本作品移除？", isPresented: $remove) {
                 Button("移除照片", role: .destructive) { if var project { project.photos.removeAll { $0.id == photoID }; model.update(project); dismiss() } }
                     .disabled(model.locked(projectID))
+                Button("取消", role: .cancel) {}
             } message: { Text("系统图库中的原件仍会保留。") }
         }
     }
     func saveText() {
-        guard var project, let i = project.photos.firstIndex(where: { $0.id == photoID }), caption.count <= 30, !model.locked(projectID) else { return }
-        project.photos[i].caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        project.photos[i].edited = true
-        project.photos[i].hint = String(hint.prefix(40))
-        model.update(project)
-        dismiss()
+        if saveChanges() { dismiss() }
+    }
+    @discardableResult
+    func saveChanges() -> Bool {
+        guard var project, let i = project.photos.firstIndex(where: { $0.id == photoID }), caption.count <= 30, hint.count <= 40, !model.locked(projectID) else { return false }
+        if hasChanges {
+            project.photos[i].caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+            project.photos[i].edited = true
+            project.photos[i].hint = String(hint.prefix(40))
+            model.update(project)
+        }
+        return true
     }
 }
 
@@ -115,11 +129,11 @@ struct LyricsSearchView: View {
                             if let duration = model.project(projectID)?.audio?.duration {
                                 let difference = abs(duration - candidate.duration)
                                 HStack(spacing: 5) {
-                                    if difference > 3 { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+                                    if difference > 3 { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true) }
                                     Text(difference > 3 ? "时长差 \(difference, specifier: "%.1f") 秒，超过 3 秒，请手动校对" : "与本地音频差 \(difference, specifier: "%.1f") 秒")
+                                        .foregroundStyle(difference > 3 ? .primary : .secondary)
                                 }
                                 .font(.caption)
-                                .foregroundStyle(difference > 3 ? .orange : .secondary)
                             }
                         }
                     }
@@ -128,6 +142,9 @@ struct LyricsSearchView: View {
             .navigationTitle("找歌词").toolbar { Button("完成") { dismiss() } }
             .onAppear { query = model.project(projectID)?.audio?.title ?? "" }
             .onDisappear { searchTask?.cancel() }
+            .onChange(of: error) { _, message in
+                if let message { UIAccessibility.post(notification: .announcement, argument: message) }
+            }
             .sheet(item: $selected) { candidate in
                 NavigationStack {
                     List {
@@ -190,9 +207,22 @@ struct ResultsView: View {
             List {
                 if outputs.isEmpty { ContentUnavailableView("还没有完成的作品", systemImage: "photo.stack", description: Text("在预览页制作视频，或导出一张静态图。")) }
                 ForEach(outputs) { output in
-                    Button { selected = output } label: {
-                        HStack { Image(systemName: output.video ? "play.rectangle" : "photo"); VStack(alignment: .leading) { Text(output.title).foregroundStyle(.primary); Text(output.created, style: .date).font(.caption).foregroundStyle(.secondary) } }
-                    }.contextMenu {
+                    HStack(spacing: 8) {
+                        Button { selected = output } label: {
+                            HStack { Image(systemName: output.video ? "play.rectangle" : "photo"); VStack(alignment: .leading) { Text(output.title).foregroundStyle(.primary); Text(output.created, style: .date).font(.caption).foregroundStyle(.secondary) } }
+                        }
+                        Spacer(minLength: 0)
+                        Menu {
+                            Button("重命名") { renaming = output; name = output.title }
+                                .disabled(model.locked(projectID))
+                            Button("删除这个版本", role: .destructive) { deleting = output }
+                                .disabled(model.locked(projectID))
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("管理成果 \(output.title)")
+                    }
+                    .contextMenu {
                         Button("重命名") { renaming = output; name = output.title }
                             .disabled(model.locked(projectID))
                         Button("删除这个版本", role: .destructive) { deleting = output }
@@ -205,7 +235,7 @@ struct ResultsView: View {
                     VStack(spacing: 20) {
                         if let url = model.file(output.file, project: projectID), FileManager.default.fileExists(atPath: url.path) {
                             if output.video {
-                                VideoPlayer(player: AVPlayer(url: url))
+                                OutputVideoPlayerView(url: url)
                                     .accessibilityLabel("视频成果预览")
                             } else {
                                 PhotoThumbnail(url: url, height: 400, contentMode: .fit)
@@ -238,6 +268,7 @@ struct ResultsView: View {
             .confirmationDialog("删除这个导出版本？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button("删除版本", role: .destructive) { if let deleting { model.deleteOutput(deleting, from: projectID) }; deleting = nil }
                     .disabled(model.locked(projectID))
+                Button("取消", role: .cancel) {}
             } message: { Text("原照片和编辑草稿仍会保留。") }
             .alert("重命名版本", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("名字", text: $name)
@@ -280,7 +311,7 @@ struct SettingsView: View {
                     serviceStatus("图片旁白", status: model.captionStatus, icon: "text.bubble")
                     serviceStatus("歌词 · LRCLIB", status: model.lyricsStatus, icon: "music.note.list")
                 } header: { Text("旁白与歌词") } footer: {
-                    Text("歌词搜索时才联网；生成旁白前会请你确认发送缩小预览。密钥保存在本机钥匙串，不随草稿备份。")
+                    Text("歌词搜索时才联网；生成旁白前会请你确认将缩小后的照片预览及文字线索发送给 DeepSeek。密钥保存在本机钥匙串，不随草稿备份。")
                 }
                 Section {
                     LabeledContent("日记", value: "\(model.projects.count) 篇")
@@ -303,7 +334,7 @@ struct SettingsView: View {
                 }
                 Section {
                     DisclosureGroup("当前支持的声音功能") {
-                        Text("支持本地音乐、LRC 与在线查找歌词；暂不支持在线获取音乐、自动踩点或离线识别，不占用识别模型存储。").font(.footnote).foregroundStyle(.secondary)
+                        Text("支持本地音乐、自动节拍踩点、LRC 与在线查找歌词；暂不支持在线下载音乐或离线语音识别，不占用识别模型存储。").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -342,8 +373,31 @@ struct KeySettingsView: View {
                         do { try model.saveKey(key); key = ""; dismiss() } catch { model.notice = error.localizedDescription }
                     }.disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
                     if model.configuredKey { Button("移除已保存的 Key", role: .destructive) { do { try model.removeKey(); dismiss() } catch { model.notice = error.localizedDescription } } }
-                } footer: { Text("密钥不写入作品或备份；保存不代表服务验证成功。生成图片旁白会发送缩小后的照片预览并可能产生 API 费用。") }
+                } footer: { Text("密钥不写入作品或备份；保存不代表服务验证成功。生成图片旁白会发送缩小后的照片预览及文字线索，并可能产生 API 费用。") }
             }.navigationTitle("旁白服务").toolbar { Button("完成") { key = ""; dismiss() } }
+        }
+    }
+}
+
+private struct OutputVideoPlayerView: View {
+    let url: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: url) {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            player = AVPlayer(url: url)
+        }
+        .onDisappear {
+            player?.pause()
         }
     }
 }

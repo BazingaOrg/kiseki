@@ -8,11 +8,27 @@ final class FrameRenderer {
     private var images: [UUID: UIImage] = [:]
     private var order: [UUID] = []
     private var gradedImages: [UUID: (roll: String, strength: Double, image: UIImage)] = [:]
+    private let hasAnyCaptions: Bool
+
+    private static let mediumDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private static let longDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        return formatter
+    }()
 
     init(plan: RenderPlan, directory: URL, resolutionLimit: Int = 2400) {
         self.plan = plan
         self.directory = directory
         self.resolutionLimit = resolutionLimit
+        self.hasAnyCaptions = plan.project.photos.contains(where: { !$0.caption.isEmpty })
     }
 
     func photo(_ index: Int, maximum: Int = 2400) throws -> UIImage {
@@ -58,13 +74,22 @@ final class FrameRenderer {
         let index = min(stillIndex ?? (inRecap ? recapIndex : plan.index(at: time)), plan.project.photos.count - 1)
         let current = try photo(index)
         let inset = 78 * scale
-        let layout = FrameLayout(size: size, caption: settings.captions && plan.project.photos.contains(where: { !$0.caption.isEmpty }), exif: settings.exif, lyrics: stillIndex == nil && settings.lyricsMode != .none && !plan.project.lyrics.isEmpty)
+        let layout = FrameLayout(size: size, caption: settings.captions && hasAnyCaptions, exif: settings.exif, lyrics: stillIndex == nil && settings.lyricsMode != .none && !plan.project.lyrics.isEmpty)
         let photoBox = layout.photoBox
         func placed(_ image: UIImage) -> CGRect { aspectFit(image.size, in: photoBox) }
-        func drawPhoto(_ image: UIImage, id: UUID, alpha: CGFloat) {
+        func drawPhoto(_ image: UIImage, id: UUID, photoIndex: Int, alpha: CGFloat, entryScale: CGFloat = 1) {
+            let baseRect = placed(image)
+            let drawRect: CGRect
+            if stillIndex == nil && !inRecap, let segment = plan.segments.first(where: { $0.index == photoIndex }) {
+                drawRect = motionRect(baseRect, id: id, time: time, segment: segment, entryScale: entryScale)
+            } else if entryScale != 1 {
+                drawRect = scaledRect(baseRect, by: entryScale)
+            } else {
+                drawRect = baseRect
+            }
             cg.saveGState()
             cg.clip(to: layout.contentClip)
-            graded(image, id: id).draw(in: placed(image), blendMode: .normal, alpha: alpha)
+            graded(image, id: id).draw(in: drawRect, blendMode: .normal, alpha: alpha)
             cg.restoreGState()
         }
         var incoming: (index: Int, alpha: CGFloat)?
@@ -75,24 +100,29 @@ final class FrameRenderer {
                 return time >= origin && time < origin + segment.fade
             }
             if let fading {
-                let progress = min(1, max(0, (time - fadeOrigin(fading)) / fading.fade))
-                if progress < 1 { incoming = (fading.index, CGFloat(progress)) }
+                let raw = min(1, max(0, (time - fadeOrigin(fading)) / fading.fade))
+                if raw < 1 {
+                    let eased = settings.transition == .crossfade ? easeInOutCubic(raw) : easeOutCubic(raw)
+                    incoming = (fading.index, CGFloat(eased))
+                }
             }
         }
         if let incoming {
             let outgoing = plan.project.photos[incoming.index - 1]
             let shown = plan.project.photos[incoming.index]
-            drawPhoto(try photo(incoming.index - 1), id: outgoing.id, alpha: 1)
-            drawPhoto(try photo(incoming.index), id: shown.id, alpha: incoming.alpha)
+            let outgoingAlpha: CGFloat = settings.transition == .crossfade ? (1 - incoming.alpha) : 1
+            let entryScale: CGFloat = 0.992 + 0.008 * incoming.alpha
+            drawPhoto(try photo(incoming.index - 1), id: outgoing.id, photoIndex: incoming.index - 1, alpha: outgoingAlpha)
+            drawPhoto(try photo(incoming.index), id: shown.id, photoIndex: incoming.index, alpha: incoming.alpha, entryScale: entryScale)
         } else {
-            drawPhoto(current, id: plan.project.photos[index].id, alpha: 1)
+            drawPhoto(current, id: plan.project.photos[index].id, photoIndex: index, alpha: 1)
         }
         let selected = plan.project.photos[index]
         if !inRecap && settings.captions && !selected.caption.isEmpty, let captionBox = layout.captionBox {
             text(selected.caption, rect: captionBox, size: 36 * scale, color: ink, serif: true)
         }
         if settings.exif, let exifBox = layout.exifBox {
-            let date = selected.date.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .none) } ?? ""
+            let date = selected.date.map { Self.mediumDateFormatter.string(from: $0) } ?? ""
             let copy = [selected.camera, date].filter { !$0.isEmpty }.joined(separator: " · ")
             text(copy, rect: exifBox, size: 24 * scale, color: ink.withAlphaComponent(0.7))
         }
@@ -126,7 +156,7 @@ final class FrameRenderer {
                 if previousDate == nil || !Calendar.current.isDate(date, inSameDayAs: previousDate!) {
                     background.setFill()
                     cg.fill(CGRect(origin: .zero, size: size))
-                    text(DateFormatter.localizedString(from: date, dateStyle: .long, timeStyle: .none), rect: CGRect(x: inset, y: size.height / 2 - 45 * scale, width: size.width - inset * 2, height: 90 * scale), size: 42 * scale, color: ink, serif: true)
+                    text(Self.longDateFormatter.string(from: date), rect: CGRect(x: inset, y: size.height / 2 - 45 * scale, width: size.width - inset * 2, height: 90 * scale), size: 42 * scale, color: ink, serif: true)
                 }
             }
             if plan.outroDuration > 0 && time >= plan.duration - plan.outroDuration {
@@ -156,6 +186,34 @@ final class FrameRenderer {
     private func aspectFit(_ size: CGSize, in box: CGRect) -> CGRect {
         let ratio = min(box.width / size.width, box.height / size.height)
         return CGRect(x: box.midX - size.width * ratio / 2, y: box.midY - size.height * ratio / 2, width: size.width * ratio, height: size.height * ratio)
+    }
+
+    private func easeOutCubic(_ t: Double) -> Double {
+        let u = 1 - t
+        return 1 - u * u * u
+    }
+
+    private func easeInOutCubic(_ t: Double) -> Double {
+        t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+    }
+
+    private func scaledRect(_ rect: CGRect, by factor: CGFloat, dx: CGFloat = 0, dy: CGFloat = 0) -> CGRect {
+        let w = rect.width * factor
+        let h = rect.height * factor
+        return CGRect(x: rect.midX - w / 2 + dx, y: rect.midY - h / 2 + dy, width: w, height: h)
+    }
+
+    private func motionRect(_ rect: CGRect, id: UUID, time: Double, segment: PhotoSegment, entryScale: CGFloat) -> CGRect {
+        let span = max(0.001, segment.end - segment.start)
+        let progress = CGFloat(min(1, max(0, (time - segment.start) / span)))
+        let maxZoom: CGFloat = 1.028
+        let zoom = (1 + (maxZoom - 1) * progress) * entryScale
+        let dirs: [(CGFloat, CGFloat)] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+        let hash = id.uuidString.utf8.reduce(UInt32(5381)) { ($0 &<< 5) &+ $0 &+ UInt32($1) }
+        let dir = dirs[Int(hash % 4)]
+        let dx = dir.0 * (maxZoom - 1) * (rect.width / 2) * progress
+        let dy = dir.1 * (maxZoom - 1) * (rect.height / 2) * progress
+        return scaledRect(rect, by: zoom, dx: dx, dy: dy)
     }
 
     private func text(_ string: String, rect: CGRect, size: CGFloat, color: UIColor, alignment: NSTextAlignment = .center, serif: Bool = false, signature: Bool = false) {
