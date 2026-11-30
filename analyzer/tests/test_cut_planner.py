@@ -154,3 +154,23 @@ def test_duplicate_beat_keeps_the_first_onset():
     assert len(cuts) == 1
     assert cuts[0].time == 4.0
     assert cuts[0].hard is True
+
+
+def test_dynamic_energy_cuts_faster_in_chorus_than_quiet_verse():
+    beats = _grid(0.5, 40.0)
+    energy = [0.1 if t < 20.0 else 0.95 for t in beats]
+    cuts = plan_photo_cuts(duration=40.0, n_photos=10, beat_times=beats, energy=energy, fps=60)
+    assert len(cuts) == 9
+    verse_cuts = sum(1 for cut in cuts if cut.time < 20.0)
+    chorus_cuts = sum(1 for cut in cuts if cut.time >= 20.0)
+    assert chorus_cuts > verse_cuts
+
+
+def test_dominant_bar_phase_aligns_pickup_intro_to_real_downbeats():
+    # 前奏有一个弱起拍(0.0), 真正 4/4 重拍落在 index 1, 5, 9, 13 (0.5, 2.5, 4.5, 6.5)
+    beats = _grid(0.5, 8.0)
+    onset = [0.95 if i % 4 == 1 else 0.1 for i in range(len(beats))]
+    low_onset = [0.9 if i % 4 == 1 else 0.05 for i in range(len(beats))]
+    cuts = plan_photo_cuts(duration=8.0, n_photos=3, beat_times=beats, onset=onset, low_onset=low_onset, fps=60)
+    assert len(cuts) == 2
+    assert all(cut.time in {2.5, 4.5, 6.5} for cut in cuts)

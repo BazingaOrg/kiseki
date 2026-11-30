@@ -10,8 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+from beat_alloc import dynamic_switch_ideals
 
-HARD_CUT_SCORE = 0.55
+
+HARD_CUT_SCORE = 0.62
 _NEG = -1e100
 
 
@@ -62,11 +64,12 @@ def plan_photo_cuts(
     """返回 n_photos-1 个切换。一小节和一拍都塞不下时少返回,由调用方丢掉尾部照片。"""
     if n_photos <= 1 or duration <= 0:
         return []
-    times, scores = _prepare_beats(beat_times, energy, onset, low_onset, duration)
+    times, scores, loud = _prepare_beats(beat_times, energy, onset, low_onset, duration)
     need = n_photos - 1
     interval = _beat_interval(times)
     bar = interval * 4
     lines = lyric_spans or []
+    use_dynamic = energy is not None
 
     def place(count: int, gap: float):
         gap = max(gap, 1e-3)
@@ -75,7 +78,13 @@ def plan_photo_cuts(
         if count < 1 or first_lower + (count - 1) * gap > cap + 1e-9:
             return None
         target = max((duration - head_offset) / n_photos, gap)
-        ideals = [head_offset + index * (duration - head_offset) / n_photos for index in range(1, count + 1)]
+        ideals = (
+            dynamic_switch_ideals(duration, count + 1, times, loud, head_offset=head_offset)
+            if use_dynamic
+            else None
+        )
+        if ideals is None:
+            ideals = [head_offset + index * (duration - head_offset) / (count + 1) for index in range(1, count + 1)]
         return _search(times, scores, count, start_offset, duration, first_lower, cap, gap, target, ideals, lines)
 
     chosen = None
@@ -127,7 +136,7 @@ def _prepare_beats(beat_times, energy, onset, low_onset, duration: float):
     else:
         attack = list(loud)
     low = [_unit_at(low_onset, kept[time], 0.0) for time in times]
-    return times, _beat_scores(times, loud, attack, low, _beat_interval(times) * 4)
+    return times, _beat_scores(times, loud, attack, low, _beat_interval(times) * 4), loud
 
 
 def _unit_at(values, index: int, default: float) -> float:
@@ -139,22 +148,53 @@ def _unit_at(values, index: int, default: float) -> float:
     return float(min(1.0, max(0.0, value)))
 
 
+def _dominant_bar_phase(times: list[float], accent: list[float], interval: float) -> int | None:
+    """在 4/4 拍的 4 个相位中找全局最强的一拍，避免前奏弱起导致小节整体错位半拍。"""
+    count = len(times)
+    if count < 8 or interval <= 0:
+        return None
+    phase_sums = [0.0, 0.0, 0.0, 0.0]
+    phase_counts = [0, 0, 0, 0]
+    for index, value in enumerate(accent):
+        phase = index % 4
+        phase_sums[phase] += value
+        phase_counts[phase] += 1
+    means = [phase_sums[p] / max(phase_counts[p], 1) for p in range(4)]
+    best_phase = max(range(4), key=lambda p: means[p])
+    avg = sum(means) / 4
+    if means[best_phase] <= avg + 0.05:
+        return None
+    strong_hits = sum(1 for i in range(best_phase, count, 4) if accent[i] > avg + 0.15)
+    if strong_hits < 2:
+        return None
+    return best_phase
+
+
 def _beat_scores(times, loud, attack, low, bar: float) -> list[float]:
     count = len(times)
     rise = [0.0]
     for index in range(1, count):
         rise.append(max(0.0, loud[index] - loud[index - 1]))
+    accent = [0.6 * attack[i] + 0.4 * low[i] + 0.25 * rise[i] for i in range(count)]
+    phase = _dominant_bar_phase(times, accent, bar / 4 if bar > 0 else 0.0)
     local = [0.0] * count
     if count and bar > 0:
+        origin = times[phase] if phase is not None else times[0]
         bins: dict[int, list[int]] = {}
-        origin = times[0]
         for index, time in enumerate(times):
-            bins.setdefault(int((time - origin) / bar), []).append(index)
+            bins.setdefault(math.floor((time - origin) / bar), []).append(index)
         for group in bins.values():
-            best = max(group, key=lambda item: 0.6 * attack[item] + 0.4 * low[item] + 0.25 * rise[item])
+            best = max(group, key=lambda item: accent[item] + (0.12 if phase is not None and item % 4 == phase else 0.0))
             local[best] = 1.0
     return [
-        0.35 * local[index] + 0.30 * attack[index] + 0.20 * low[index] + 0.15 * rise[index]
+        min(
+            1.0,
+            0.35 * local[index]
+            + 0.30 * attack[index]
+            + 0.20 * low[index]
+            + 0.15 * rise[index]
+            + (0.08 if phase is not None and index % 4 == phase else 0.0),
+        )
         for index in range(count)
     ]
 
