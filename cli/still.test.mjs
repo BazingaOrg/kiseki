@@ -169,8 +169,8 @@ test('still resolves each photo film from the project film settings and command-
     assert.deepEqual(calls, [path.join(dir, 'a.jpg')]);
     assert.deepEqual(films.get(path.join(dir, 'a.jpg')), {roll: 'classic-chrome', strength: 0.8, sourceLook: null, date: '2026-10-03', seed: filmSeedFor('a.jpg')});
     assert.equal(films.has(path.join(dir, 'b.jpg')), false);
-    const overridden = await resolveStillFilms(jobs, {projectRoot: dir, film: 'gold-200', filmStrength: 0.5, extractFilmSource});
-    assert.equal(overridden.get(path.join(dir, 'a.jpg')).roll, 'gold-200');
+    const overridden = await resolveStillFilms(jobs, {projectRoot: dir, film: 'hasselblad-hncs', filmStrength: 0.5, extractFilmSource});
+    assert.equal(overridden.get(path.join(dir, 'a.jpg')).roll, 'hasselblad-hncs');
     assert.equal(overridden.get(path.join(dir, 'a.jpg')).strength, 0.5);
     const none = await resolveStillFilms(jobs, {projectRoot: dir, film: null, extractFilmSource});
     assert.equal(none.size, 0);

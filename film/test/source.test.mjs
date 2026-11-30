@@ -36,6 +36,6 @@ test('standard Provia and foreign maker notes count as unstyled', () => {
 test('same look skips color, a different look is softened', () => {
   const cc = {maker: 'fujifilm', label: '经典铬', roll: 'classic-chrome'};
   assert.deepEqual(effectiveStrength('classic-chrome', 1, cc), {color: 0, effects: 1, reason: 'same'});
-  assert.deepEqual(effectiveStrength('portrait-400', 1, cc), {color: 0.6, effects: 1, reason: 'styled'});
-  assert.deepEqual(effectiveStrength('portrait-400', 0.8, null), {color: 0.8, effects: 0.8, reason: null});
+  assert.deepEqual(effectiveStrength('hasselblad-hncs', 1, cc), {color: 0.6, effects: 1, reason: 'styled'});
+  assert.deepEqual(effectiveStrength('hasselblad-hncs', 0.8, null), {color: 0.8, effects: 0.8, reason: null});
 });

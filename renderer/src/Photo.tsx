@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Easing, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {DayStamp} from './DayStamp';
 import {ExifPanel, hasDisplayableExif} from './ExifPanel';
 export {hasDisplayableExif};
@@ -44,11 +44,15 @@ export const Photo: React.FC<{
   const t = frame / fps;
 
   const range = fadeRange(clip.transition, clip.start);
+  const fadeEasing = clip.transition.type === 'crossfade'
+    ? Easing.inOut(Easing.cubic)
+    : Easing.out(Easing.cubic);
   const fadeIn = range
-    ? interpolate(t, range, [0, 1], clamp)
+    ? interpolate(t, range, [0, 1], {...clamp, easing: fadeEasing})
     : t >= clip.start
       ? 1
       : 0;
+  const entryScale = range ? 0.992 + 0.008 * fadeIn : 1;
   const renderScale = getVisualScale(width, height);
 
   const hasExif = hasDisplayableExif(clip.exif);
@@ -149,7 +153,9 @@ export const Photo: React.FC<{
         safeWidth,
         safeHeight,
       });
-      node = <div style={{transform: `translate(${x}px, ${y}px) scale(${scale})`}}>{node}</div>;
+      node = <div style={{transform: `translate(${x}px, ${y}px) scale(${scale * entryScale})`}}>{node}</div>;
+    } else if (entryScale !== 1) {
+      node = <div style={{transform: `scale(${entryScale})`}}>{node}</div>;
     }
     if (lift) {
       node = <div style={{display: 'inline-flex', transform: `translateY(${-lift}px)`}}>{node}</div>;

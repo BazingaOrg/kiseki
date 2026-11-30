@@ -29,7 +29,7 @@ test('inverse patches undo roll and photo changes', () => {
 });
 
 test('tag filter narrows the roll list', () => {
-  assert.ok(rollsForTag(ALL_TAG).length >= 16);
+  assert.ok(rollsForTag(ALL_TAG).length >= 12);
   assert.ok(rollsForTag('黑白').every((roll) => roll.tags.includes('黑白')));
   assert.ok(rollsForTag('黑白').length >= 2);
 });

@@ -25,6 +25,9 @@ import {templateById, resolveTemplatePresentation} from './templates';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
+/** 默认 Diary 呈现的克制呼吸感运镜：2.8% 缓推 + 确定性轻平移，避免静态照片呆板。 */
+const DEFAULT_DIARY_MOTION = {type: 'kenburns' as const, zoom: 1.028, pan: 'random' as const};
+
 const isPhotoClip = (clip: VisualClip | undefined): clip is PhotoClip =>
   clip !== undefined && clip.kind !== 'chapter' && (!('kind' in clip) || clip.kind === undefined || clip.kind === 'photo') && 'src' in clip && typeof clip.src === 'string';
 
@@ -186,7 +189,7 @@ export const Diary: React.FC<Timeline> = ({meta, photos, subtitles}) => {
           canvasHeight={meta.height}
           sign={meta.sign}
           signature={meta.sign ? photoSignature : undefined}
-          motion={template.motion}
+          motion={defaultStyle ? DEFAULT_DIARY_MOTION : template.motion}
           motionStart={motionStart}
           fontFamily={template.fontFamily}
           captionOpacity={

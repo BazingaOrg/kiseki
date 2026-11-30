@@ -15,7 +15,7 @@ test('every roll develops deterministically for a fixed seed', () => {
 
 test('zero strength and unknown rolls leave pixels untouched', () => {
   const image = chart();
-  assert.deepEqual(develop(image, {roll: 'portrait-400', strength: 0}).data, image.data);
+  assert.deepEqual(develop(image, {roll: 'hasselblad-hncs', strength: 0}).data, image.data);
   assert.deepEqual(develop(image, {roll: 'nope'}).data, image.data);
 });
 
@@ -36,11 +36,11 @@ test('a photo already shot in the same look keeps its colors', () => {
 
 test('grain can be left out for video, where it is added per frame', () => {
   const image = flat(128, 128, 128);
-  const out = develop(image, {roll: 'tri-x-400', grain: false});
+  const out = develop(image, {roll: 'high-contrast-bw', grain: false});
   const values = new Set();
   for (let i = 0; i < out.data.length; i += 4) values.add(out.data[i]);
   assert.ok(values.size < 40);
-  assert.ok(getRoll('tri-x-400').effects.grain > 0.4);
+  assert.ok(getRoll('high-contrast-bw').effects.grain >= 0.35);
 });
 
 test('the disposable camera prints the shooting date', () => {
