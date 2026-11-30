@@ -4,7 +4,7 @@ import {ArrowLeftRight, Columns2, Image as ImageIcon, Eye, RotateCcw, Undo2} fro
 
 import {MOOD_TAGS, SCENE_TAGS, getRoll, makerLabel} from '../../film/src/index.mjs';
 import type {Roll, SourceLook} from '../../film/src/index.mjs';
-import {saveFilm} from './api';
+import {fetchExif, saveFilm} from './api';
 import {FilmCompare} from './FilmCompare';
 import {usePhotoStrip} from './usePhotoStrip';
 import {developPreview, seedFor} from './film-preview';
@@ -46,22 +46,14 @@ const usePreview = (url: string, roll: string | null, strength: number, sourceLo
 type FilmSource = {sourceLook: SourceLook | null; date: string | null};
 
 const useFilmSource = (path: string, retry: number) => {
-  const cache = useRef(new Map<string, FilmSource>());
   const key = JSON.stringify([path, retry]);
   const [state, setState] = useState<{key: string; value: FilmSource | null; error: string | null} | null>(null);
   useEffect(() => {
-    const cached = cache.current.get(path);
-    if (cached) { setState({key, value: cached, error: null}); return; }
     const controller = new AbortController();
-    fetch(`/api/exif?path=${encodeURIComponent(path)}`, {signal: controller.signal})
-      .then(async (res) => {
-        if (!res.ok) throw new Error('metadata unavailable');
-        return await res.json() as FilmSource;
-      })
+    fetchExif(path, controller.signal)
       .then((body) => {
         if (controller.signal.aborted) return;
         const value = {sourceLook: body.sourceLook ?? null, date: body.date ?? null};
-        cache.current.set(path, value);
         setState({key, value, error: null});
       })
       .catch(() => {

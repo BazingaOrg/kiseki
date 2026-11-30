@@ -1,4 +1,33 @@
-import type {AudioCandidate, FilmPatch, FilmSettings, LyricsCandidate, LyricsPreview, LyricsSearchResult, LyricsValidation} from './types';
+import type {AudioCandidate, ExifResponse, FilmPatch, FilmSettings, LyricsCandidate, LyricsPreview, LyricsSearchResult, LyricsValidation} from './types';
+
+const MAX_EXIF_CACHE = 500;
+const exifCache = new Map<string, Promise<ExifResponse>>();
+
+/** 共享有界 EXIF 缓存，供 PhotoGrid、PhotoLightbox 和 Darkroom 复用。 */
+export const fetchExif = (photoPath: string, signal?: AbortSignal): Promise<ExifResponse> => {
+  const cached = exifCache.get(photoPath);
+  if (cached) {
+    exifCache.delete(photoPath);
+    exifCache.set(photoPath, cached);
+    return cached;
+  }
+  const pending = fetch(`/api/exif?path=${encodeURIComponent(photoPath)}`, {signal})
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as ExifResponse;
+    })
+    .catch((error) => {
+      if (exifCache.get(photoPath) === pending) exifCache.delete(photoPath);
+      throw error;
+    });
+  exifCache.set(photoPath, pending);
+  while (exifCache.size > MAX_EXIF_CACHE) {
+    const oldestKey = exifCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    exifCache.delete(oldestKey);
+  }
+  return pending;
+};
 
 export type ApiResult<T> =
   | {ok: true; data: T}

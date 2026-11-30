@@ -1,3 +1,5 @@
+import type {SourceLook} from '../../film/src/index.mjs';
+
 export interface DirEntry {
   name: string;
   path: string;
@@ -58,6 +60,7 @@ export interface AssetItem {
   manageable?: boolean;
   actionHint?: string | null;
   mtimeMs?: number;
+  shotTime?: string | null;
   caption?: string;
   captionHint?: string;
   captionEdited?: boolean;
@@ -216,4 +219,6 @@ export interface ExifResponse {
   exif: ExifData | null;
   displayable: boolean;
   shotTime?: string | null;
+  sourceLook?: SourceLook | null;
+  date?: string | null;
 }

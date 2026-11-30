@@ -14,7 +14,7 @@ import {CaptionRequestError, clearPhotoCaptions, generatePhotoCaption, savePhoto
 import {saveCaptionKey} from './web-api/caption-key.mjs';
 import {FilmRequestError, saveFilmSettings} from './web-api/film.mjs';
 import {installTool} from './web-api/setup-tools.mjs';
-import {getProject} from './web-api/project.mjs';
+import {getProjectWithShotTimes} from './web-api/project.mjs';
 import {previewSignature} from './web-api/signature.mjs';
 import {resolveMedia} from './web-api/media.mjs';
 import {resolveSafePath} from './web-api/sandbox.mjs';
@@ -652,7 +652,11 @@ export const createGalleryServer = (root, {spawnImpl, runImpl, doctorGet, thumbD
       return;
     }
     if (url.pathname === '/api/project') {
-      sendJson(res, getProject(root, url.searchParams.get('path')));
+      handleAsync(
+        () => getProjectWithShotTimes(root, url.searchParams.get('path')),
+        (result) => sendJson(res, result),
+        () => sendJson(res, {status: 500, body: {error: '读取项目信息失败'}}),
+      );
       return;
     }
     if (url.pathname === '/api/doctor') {

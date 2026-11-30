@@ -5,7 +5,8 @@ import {basename, thumbUrl} from './media';
 import {captionHintDraftKey, openPhotoIndex, resolveOpenPhoto, type PhotoOpenState} from './photo-grid-state';
 import {PHOTO_LAYOUT_OPTIONS, photoLayoutStorageKey, readPhotoLayout, type PhotoLayout} from './photo-layout';
 import {PHOTO_SORT_LABELS, photoSortStorageKey, readPhotoSort, sortPhotoPaths, togglePhotoSort, type PhotoSortDirection} from './photo-sort';
-import type {AssetItem, ExifResponse, ProjectResponse} from './types';
+import {fetchExif} from './api';
+import type {AssetItem, ProjectResponse} from './types';
 
 const PhotoLightbox = lazy(() => import('./PhotoLightbox'));
 
@@ -329,22 +330,33 @@ export const PhotoGrid = ({project, groups: suppliedGroups, busy = false, captio
   const pathKey = groups.map((group) => group.paths.join('\n')).join('\n\n');
 
   useEffect(() => {
+    const prefilled = new Map(shotTimesRef.current);
+    let prefilledChanged = false;
+    for (const group of groups) {
+      for (const item of group.assets ?? []) {
+        if (item.shotTime !== undefined && prefilled.get(item.path) !== item.shotTime) {
+          prefilled.set(item.path, item.shotTime);
+          prefilledChanged = true;
+        }
+      }
+    }
+    if (prefilledChanged) setShotTimes(prefilled);
+
     const paths = pathKey ? pathKey.split('\n\n').flatMap((group) => group.split('\n').filter(Boolean)) : [];
-    const missing = paths.filter((path) => !shotTimesRef.current.has(path));
+    const missing = paths.filter((path) => !prefilled.has(path));
     if (missing.length === 0) return;
     const controller = new AbortController();
     let cancelled = false;
     const run = async () => {
       const batchSize = 24;
-      const loaded = new Map(shotTimesRef.current);
+      const loaded = new Map(prefilled);
       for (let offset = 0; offset < missing.length; offset += batchSize) {
         if (cancelled) return;
         const batch = missing.slice(offset, offset + batchSize);
         const entries = await Promise.all(batch.map(async (path) => {
           try {
-            const res = await fetch(`/api/exif?path=${encodeURIComponent(path)}`, {signal: controller.signal});
-            const data = res.ok ? await res.json() as ExifResponse : null;
-            return [path, data?.shotTime ?? data?.exif?.datetime ?? null] as const;
+            const data = await fetchExif(path, controller.signal);
+            return [path, data.shotTime ?? data.exif?.datetime ?? null] as const;
           } catch (error: unknown) {
             if (error instanceof DOMException && error.name === 'AbortError') return null;
             return [path, null] as const;
@@ -362,7 +374,7 @@ export const PhotoGrid = ({project, groups: suppliedGroups, busy = false, captio
       cancelled = true;
       controller.abort();
     };
-  }, [pathKey]);
+  }, [pathKey, project]);
 
   const activeGroup = groups.find((group) => group.key === open?.groupKey) ?? null;
   const activePaths = activeGroup

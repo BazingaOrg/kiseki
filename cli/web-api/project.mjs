@@ -11,6 +11,7 @@ import {emptyFilmSettings, filmSettingsPathFor, readFilmSettings} from '../film-
 import {resolveProjectPaths, scanFolderLoose} from '../project.mjs';
 import {parseLrc} from '../lrc.mjs';
 import {readUsableRecognizedLyrics, recognizedLyricsStatus} from '../recognized-lyrics.mjs';
+import {readCachedExif} from './exif.mjs';
 import {resolveSafePath} from './sandbox.mjs';
 
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v']);
@@ -274,4 +275,30 @@ export const getProject = (root, requestedPath) => {
       },
     },
   };
+};
+
+const attachShotTimes = async (items) => {
+  const batchSize = 16;
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    const batch = items.slice(offset, offset + batchSize);
+    await Promise.all(batch.map(async (item) => {
+      try {
+        const stat = fs.statSync(item.path);
+        if (!stat.isFile()) return;
+        const info = await readCachedExif(item.path, stat);
+        item.shotTime = info.shotTime ?? info.exif?.datetime ?? null;
+      } catch {
+        item.shotTime = null;
+      }
+    }));
+  }
+};
+
+export const getProjectWithShotTimes = async (root, requestedPath) => {
+  const result = getProject(root, requestedPath);
+  if (result.status !== 200) return result;
+  const photos = result.body?.assets?.photos?.items ?? [];
+  const stills = result.body?.assets?.stills?.items ?? [];
+  await attachShotTimes([...photos, ...stills]);
+  return result;
 };

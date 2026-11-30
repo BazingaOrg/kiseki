@@ -13,6 +13,41 @@ import {isDisplayableExif, readFilmSource, readPhotoExif} from '../exif.mjs';
 import {resolveSafePath} from './sandbox.mjs';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const MAX_EXIF_CACHE = 1000;
+const exifCache = new Map();
+
+const cacheKeyFor = (safePath, stat) =>
+  `${safePath}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`;
+
+export const readCachedExif = async (safePath, stat) => {
+  const key = cacheKeyFor(safePath, stat);
+  const cached = exifCache.get(key);
+  if (cached) {
+    exifCache.delete(key);
+    exifCache.set(key, cached);
+    return cached;
+  }
+  const pending = Promise.all([readPhotoExif(safePath), readFilmSource(safePath)])
+    .then(([{formatted, shotTime}, {sourceLook, date}]) => ({
+      path: safePath,
+      exif: formatted ?? null,
+      displayable: isDisplayableExif(formatted),
+      shotTime,
+      sourceLook,
+      date,
+    }))
+    .catch((error) => {
+      if (exifCache.get(key) === pending) exifCache.delete(key);
+      throw error;
+    });
+  exifCache.set(key, pending);
+  while (exifCache.size > MAX_EXIF_CACHE) {
+    const oldestKey = exifCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    exifCache.delete(oldestKey);
+  }
+  return pending;
+};
 
 /**
  * @param {string} root 允许访问的根目录
@@ -34,18 +69,8 @@ export const getExif = async (root, requestedPath) => {
     return {status: 400, body: {error: '不是支持的图片格式'}};
   }
 
-  const [{formatted, shotTime}, {sourceLook, date}] = await Promise.all([readPhotoExif(safePath), readFilmSource(safePath)]);
   return {
     status: 200,
-    body: {
-      path: safePath,
-      // 照片没有 EXIF 是正常情况(截图、导出图),不是错误——回 200 + null,
-      // 前端据此不渲染 EXIF 面板即可
-      exif: formatted ?? null,
-      displayable: isDisplayableExif(formatted),
-      shotTime,
-      sourceLook,
-      date,
-    },
+    body: await readCachedExif(safePath, stat),
   };
 };

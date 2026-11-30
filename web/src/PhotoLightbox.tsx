@@ -6,6 +6,7 @@ import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import 'yet-another-react-lightbox/styles.css';
 import 'yet-another-react-lightbox/plugins/counter.css';
 
+import {fetchExif} from './api';
 import {lightboxSlide} from './media';
 import type {ExifResponse} from './types';
 
@@ -57,14 +58,11 @@ const ExifTag = ({path}: {path: string}) => {
   useEffect(() => {
     const controller = new AbortController();
     setExif(null);
-    fetch(`/api/exif?path=${encodeURIComponent(path)}`, {signal: controller.signal})
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ExifResponse | null) => {
+    fetchExif(path, controller.signal)
+      .then((data) => {
         if (!controller.signal.aborted) setExif(data);
       })
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) return undefined;
-      });
+      .catch(() => undefined);
     return () => {
       controller.abort();
     };
