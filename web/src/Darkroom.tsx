@@ -373,7 +373,7 @@ export const Darkroom = ({folder, photos, settings, onSettingsChange, onClose, v
                   return (
                     <li key={item.id}>
                       <button type="button" aria-current={at === index} className={at === index ? 'active' : ''} onClick={(event) => selectPhoto(at, event.detail > 0)} title={basename(item.path)}>
-                        <img src={thumbUrl(item.path, STRIP_WIDTH)} alt="" loading="lazy" />
+                        <img src={thumbUrl(item.path, STRIP_WIDTH)} alt="" loading={Math.abs(at - index) <= 12 ? 'eager' : 'lazy'} decoding="async" />
                         <span className={choice.overridden ? 'darkroom-strip-label overridden' : 'darkroom-strip-label'}>{label}</span>
                       </button>
                     </li>

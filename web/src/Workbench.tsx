@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {ChevronDown, FolderOpen} from 'lucide-react';
+import {ArrowLeftRight, FolderOpen} from 'lucide-react';
 
 import {deriveCapabilities} from './capabilities';
 import type {Remedy} from './capabilities';
@@ -78,6 +78,13 @@ export const Workbench = ({
   const resultsUnlocked = project.output.videos.length > 0 || project.output.stills.length > 0;
   const sectionUnlocked = (key: SectionKey) =>
     key === 'materials' || (key === 'make' ? makeUnlocked : resultsUnlocked);
+  const sectionLockReason = (key: SectionKey): string | undefined => {
+    if (sectionUnlocked(key)) return undefined;
+    if (key === 'make') {
+      return capabilities.renderVideo.blockers[0]?.reason ?? capabilities.exportStill.blockers[0]?.reason ?? '先放入照片即可开始制作';
+    }
+    return '完成渲染或导出后在这里查看';
+  };
 
   // 刷新后素材或最后一份成片可能消失，不能继续停在已经锁定的步骤。
   useEffect(() => {
@@ -420,22 +427,27 @@ export const Workbench = ({
       <header className="topbar">
         <Logo />
         <nav className="section-nav" aria-label="工作流程">
-          {SECTIONS.map((item) => (
-            <button
-              key={item.key}
-              className={[
-                'section-tab',
-                section === item.key ? 'section-tab-active' : '',
-                sectionUnlocked(item.key) ? '' : 'section-tab-locked',
-              ].filter(Boolean).join(' ')}
-              onClick={() => sectionUnlocked(item.key) && setSection(item.key)}
-              disabled={!sectionUnlocked(item.key)}
-              aria-current={section === item.key ? 'step' : undefined}
-            >
-              <span className="section-step">{SECTIONS.indexOf(item) + 1}</span>
-              {item.label}
-            </button>
-          ))}
+          {SECTIONS.map((item) => {
+            const unlocked = sectionUnlocked(item.key);
+            const lockReason = sectionLockReason(item.key);
+            return (
+              <button
+                key={item.key}
+                className={[
+                  'section-tab',
+                  section === item.key ? 'section-tab-active' : '',
+                  unlocked ? '' : 'section-tab-locked',
+                ].filter(Boolean).join(' ')}
+                onClick={() => unlocked && setSection(item.key)}
+                disabled={!unlocked}
+                title={lockReason}
+                aria-current={section === item.key ? 'step' : undefined}
+              >
+                <span className="section-step">{SECTIONS.indexOf(item) + 1}</span>
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
         <div className="topbar-actions">
           {/*
@@ -452,13 +464,13 @@ export const Workbench = ({
             <button
               className="folder-switch"
               onClick={onSwitchFolder}
-              title={project.path}
+              title={`切换素材夹（当前：${project.path}）`}
               disabled={jobBusy}
               aria-describedby={jobBusy ? 'folder-switch-busy' : undefined}
             >
               <FolderOpen size={15} strokeWidth={1.5} />
               <span className="folder-switch-name">{project.name}</span>
-              <ChevronDown className="folder-switch-chevron" size={13} strokeWidth={1.7} aria-hidden="true" />
+              <ArrowLeftRight className="folder-switch-chevron" size={12} strokeWidth={1.6} aria-hidden="true" />
             </button>
           )}
           <DoctorPanel

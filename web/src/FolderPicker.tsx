@@ -37,6 +37,7 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
   const [recentFolders, setRecentFolders] = useState<RecentFolder[]>(loadRecentFolders);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedDir, setFailedDir] = useState<{path: string; parentColumn: number} | null>(null);
   const [selecting, setSelecting] = useState(false);
   const pendingFocusColumn = useRef<number | null>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
@@ -51,6 +52,7 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
     if (parentColumn >= 0) setSelectedPath(targetPath);
     setLoading(true);
     setError(null);
+    setFailedDir(null);
     fetch(`/api/dirs?path=${encodeURIComponent(targetPath)}`)
       .then((res) => {
         if (!res.ok) throw new Error('failed');
@@ -65,6 +67,7 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
         if (!gate.isCurrent(ticket)) return;
         pendingFocusColumn.current = null;
         setSelectedPath(previousSelectedPath);
+        setFailedDir({path: targetPath, parentColumn});
         setError('浏览这个文件夹时出了点问题。');
       })
       .finally(() => {
@@ -125,6 +128,18 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
   const visibleRecentFolders = root
     ? recentFolders.filter((folder) => folder.path === root || folder.path.startsWith(root + pathSeparator(root)))
     : [];
+  const duplicateRecentNames = new Set(
+    visibleRecentFolders
+      .map((folder) => folder.name)
+      .filter((name, index, list) => list.indexOf(name) !== index),
+  );
+  const recentLabel = (folder: RecentFolder) => {
+    if (!duplicateRecentNames.has(folder.name)) return folder.name;
+    const parts = folder.path.split(pathSeparator(folder.path)).filter(Boolean);
+    const parent = parts.length >= 2 ? parts[parts.length - 2] : '';
+    return parent ? `${parent}/${folder.name}` : folder.name;
+  };
+  const hasProjectMarker = columns.some((column) => column.dirs.some((dir) => dir.isProject));
   const crumbs = selectedPath && root ? splitBreadcrumb(selectedPath, root) : [];
   const selectedName = crumbs[crumbs.length - 1]?.label ?? '';
 
@@ -160,7 +175,16 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
       catch { setError('无法打开拖入的项目文件夹。'); setSelecting(false); }
     }}>
       {runtime.projectSelection === 'native' && window.kisekiDesktop && <button className="primary-button" disabled={selecting} onClick={handleNativeOpen}><Folder size={16} />打开项目</button>}
-      {error && <p className="hint hint-error" role="alert">{error}</p>}
+      {error && (
+        <p className="hint hint-error" role="alert">
+          {error}
+          {failedDir && (
+            <button type="button" className="link-button inline-retry" onClick={() => loadDirs(failedDir.path, failedDir.parentColumn)}>
+              重试
+            </button>
+          )}
+        </p>
+      )}
 
       {runtime.projectSelection === 'sandbox' && visibleRecentFolders.length > 0 && (
         <section className="recent-folders" aria-labelledby="recent-folders-title">
@@ -170,7 +194,7 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
               <div className="recent-folder" key={folder.path}>
                 <button type="button" className="recent-folder-open" onClick={() => handleSelectFolder(folder.path)} title={folder.path}>
                   <Clock3 size={14} strokeWidth={1.5} />
-                  <span>{folder.name}</span>
+                  <span>{recentLabel(folder)}</span>
                 </button>
                 <button
                   type="button"
@@ -240,7 +264,10 @@ export const FolderPicker = ({runtime, onProjectSelected, onInteractionStart}: F
       )}
 
       {runtime.projectSelection === 'sandbox' && <div className="folder-actions">
-        <span className="folder-selection" title={selectedPath ?? undefined}>{selectedPath ? `当前选择：${selectedName}` : '请选择一个文件夹'}</span>
+        <span className="folder-selection" title={selectedPath ?? undefined}>
+          {selectedPath ? `当前选择：${selectedName}` : '请选择一个文件夹'}
+          {hasProjectMarker && <span className="folder-legend"> · ● 已有 kiseki 配置</span>}
+        </span>
         <button className="primary-button" onClick={() => handleSelectFolder()} disabled={selecting || !selectedPath}>
           {selecting ? '正在读取…' : selectedName ? `打开「${selectedName}」` : '打开文件夹'}
         </button>

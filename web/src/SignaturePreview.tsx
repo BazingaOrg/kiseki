@@ -32,7 +32,7 @@ const playSignature = (svg: SVGSVGElement) => {
     path.setAttribute('stroke-linejoin', 'round');
     path.setAttribute('stroke-dasharray', `${dash} ${dash}`);
     path.setAttribute('stroke-dashoffset', dash);
-    path.style.animation = `signature-preview-draw-${index} ${CYCLE_SECONDS}s linear infinite both, signature-preview-fill ${CYCLE_SECONDS}s linear infinite both`;
+    path.style.animation = `signature-preview-draw-${index} ${CYCLE_SECONDS}s linear 1 both, signature-preview-fill ${CYCLE_SECONDS}s linear 1 both`;
     return `@keyframes signature-preview-draw-${index}{0%,${start.toFixed(2)}%{stroke-dashoffset:${dash}}${end.toFixed(2)}%,100%{stroke-dashoffset:0}}`;
   });
   rules.push('@keyframes signature-preview-fill{0%,74%{fill:transparent}86%,100%{fill:currentColor}}');
@@ -44,10 +44,11 @@ const playSignature = (svg: SVGSVGElement) => {
 
 export const SignaturePreview = ({name}: {name: string}) => {
   const trimmed = name.trim();
-  const frameRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLButtonElement>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [replay, setReplay] = useState(0);
 
   useEffect(() => {
     if (!trimmed) {
@@ -86,14 +87,21 @@ export const SignaturePreview = ({name}: {name: string}) => {
     const node = frameRef.current?.querySelector('svg');
     if (!node) return;
     return playSignature(node);
-  }, [svg]);
+  }, [svg, replay]);
 
   if (!trimmed) return null;
   if (error) return <p className="hint hint-error">{error}</p>;
   if (!svg) return <p className="make-field-hint">{pending ? '正在写签名…' : ''}</p>;
   return (
-    <div className="signature-preview" aria-label="签名预览" ref={frameRef}>
-      <div dangerouslySetInnerHTML={{__html: svg}} />
-    </div>
+    <button
+      type="button"
+      className="signature-preview"
+      aria-label="签名预览，点击重播手写效果"
+      title="点击重播手写效果"
+      onClick={() => setReplay((count) => count + 1)}
+      ref={frameRef}
+    >
+      <div key={replay} dangerouslySetInnerHTML={{__html: svg}} />
+    </button>
   );
 };

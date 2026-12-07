@@ -221,10 +221,10 @@ const PhotoItem = ({
                   })();
                 }}
               >
-                {asset.caption ? '重写' : '写旁白'}
+                {asset.caption ? '重写旁白' : '写旁白'}
               </button>
             )}
-            <button type="button" className="link-button asset-delete" disabled={disabled || !onDelete} title={asset.actionHint ?? undefined} aria-label={`删除 ${name}`} onClick={() => onDelete?.(asset)}>删除</button>
+            <button type="button" className="link-button asset-delete" disabled={disabled || !onDelete} title={asset.actionHint ?? '从文件夹中删除这张照片'} aria-label={`删除 ${name}`} onClick={() => onDelete?.(asset)}>删图</button>
         </span>}
       </div>
     </article>

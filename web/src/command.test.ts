@@ -65,6 +65,10 @@ test('still: scale=4 带上 --scale 4', () => {
   assert.equal(equivalentCommand('still', '/f', {scale: 4}), 'KISEKI_RENDER_SPEED=balanced kiseki still /f --scale 4');
 });
 
+test('still: 指定单张照片时命令目标指向该照片', () => {
+  assert.equal(equivalentCommand('still', '/f', {photo: '/f/DSCF1872.JPG'}), 'KISEKI_RENDER_SPEED=balanced kiseki still /f/DSCF1872.JPG');
+});
+
 test('speed: balanced 保留诊断环境变量但不覆盖默认并发', () => {
   assert.equal(equivalentCommand('render', '/f', {speed: 'balanced'}), 'KISEKI_RENDER_SPEED=balanced kiseki /f');
 });

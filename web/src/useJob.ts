@@ -29,6 +29,8 @@ export interface JobOptions {
   template?: string | null;
   /** 仅 still */
   scale?: number;
+  /** 仅 still：单张导出时的照片绝对路径；为空时导出整个素材夹。 */
+  photo?: string | null;
   photoCaption?: boolean;
   photoCaptionMode?: 'existing';
   lyricsMode?: 'original' | 'bilingual' | 'none';

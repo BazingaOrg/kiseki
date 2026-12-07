@@ -1321,3 +1321,42 @@ test('getRunningJob: 任务结束后回到 null', async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(manager.getRunningJob(), null);
 });
+
+test('buildJobSpec: still 单张照片导出走沙箱校验并只声明单张输出', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kiseki-still-single-'));
+  try {
+    const folder = path.join(base, 'album');
+    const sub = path.join(folder, 'sub');
+    fs.mkdirSync(sub, {recursive: true});
+    const photoA = path.join(folder, 'a.jpg');
+    const photoB = path.join(folder, 'b.jpg');
+    const subPhoto = path.join(sub, 'c.jpg');
+    const outsidePhoto = path.join(base, 'outside.jpg');
+    const textFile = path.join(folder, 'notes.txt');
+    for (const file of [photoA, photoB, subPhoto, outsidePhoto, textFile]) fs.writeFileSync(file, 'x');
+
+    const spec = buildJobSpec({kind: 'still', folder, options: {photo: photoA, exif: true}});
+    const realPhotoA = fs.realpathSync(photoA);
+    assert.equal(spec.args.includes(realPhotoA), true);
+    assert.deepEqual(spec.outputPaths, [path.join(path.dirname(realPhotoA), 'output', 'stills', 'a-exif.png')]);
+
+    assert.throws(
+      () => buildJobSpec({kind: 'still', folder, options: {photo: outsidePhoto}}),
+      (err) => err instanceof JobValidationError && err.field === 'photo',
+    );
+    assert.throws(
+      () => buildJobSpec({kind: 'still', folder, options: {photo: '../outside.jpg'}}),
+      (err) => err instanceof JobValidationError && err.field === 'photo',
+    );
+    assert.throws(
+      () => buildJobSpec({kind: 'still', folder, options: {photo: subPhoto}}),
+      (err) => err instanceof JobValidationError && err.field === 'photo',
+    );
+    assert.throws(
+      () => buildJobSpec({kind: 'still', folder, options: {photo: textFile}}),
+      (err) => err instanceof JobValidationError && err.field === 'photo',
+    );
+  } finally {
+    fs.rmSync(base, {recursive: true, force: true});
+  }
+});

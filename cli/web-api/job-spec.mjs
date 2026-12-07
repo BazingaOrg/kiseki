@@ -16,6 +16,7 @@ import {JobValidationError, buildJobInvocation} from '../job-argv.mjs';
 import {requireCaptionApiKey} from '../ai/photo-caption-service.mjs';
 import {captionsPathFor} from '../ai/photo-caption-cache.mjs';
 import {getProject} from './project.mjs';
+import {resolveSafePath} from './sandbox.mjs';
 import {parseYtDlpProgress, YTDLP_PROGRESS_LABEL} from '../ytdlp.mjs';
 import {sourceRuntimeLayout} from '../runtime-layout.mjs';
 import {createNodeCommandResolver} from '../command-resolver.mjs';
@@ -23,6 +24,32 @@ import {createNodeCommandResolver} from '../command-resolver.mjs';
 export {JobValidationError} from '../job-argv.mjs';
 
 const YTDLP_ID_RE = /^[A-Za-z0-9_-]{5,64}$/;
+const STILL_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+const resolveStillTarget = (folder, photo) => {
+  if (photo === undefined || photo === null || photo === '') return folder;
+  if (typeof photo !== 'string' || !photo.trim() || /[\0\r\n]/.test(photo)) {
+    throw new JobValidationError('photo', 'photo 必须是非空路径');
+  }
+  const safePhoto = resolveSafePath(folder, photo.trim());
+  if (!safePhoto || !fs.existsSync(safePhoto)) {
+    throw new JobValidationError('photo', '找不到选中的照片，请重新选择');
+  }
+  let stat;
+  try {
+    stat = fs.statSync(safePhoto);
+  } catch {
+    throw new JobValidationError('photo', '找不到选中的照片，请重新选择');
+  }
+  const realFolder = fs.existsSync(folder) ? fs.realpathSync(path.resolve(folder)) : path.resolve(folder);
+  if (!stat.isFile() || path.dirname(safePhoto) !== realFolder) {
+    throw new JobValidationError('photo', '只能导出当前素材夹根目录里的照片');
+  }
+  if (!STILL_IMAGE_EXTS.has(path.extname(safePhoto).toLowerCase())) {
+    throw new JobValidationError('photo', '选中的文件不是支持的照片格式');
+  }
+  return safePhoto;
+};
 
 /** yt-dlp 下载进度事件的标签. */
 export {parseYtDlpProgress, YTDLP_PROGRESS_LABEL};
@@ -115,7 +142,9 @@ export const buildJobSpec = ({kind, folder, options = {}, tempParent, runtime = 
       }
     }
   }
-  const {argv, env} = buildJobInvocation({kind, folder, options});
+  const stillTarget = kind === 'still' ? resolveStillTarget(folder, options?.photo) : folder;
+  const invocationOptions = kind === 'still' && stillTarget !== folder ? {...options, photo: stillTarget} : options;
+  const {argv, env} = buildJobInvocation({kind, folder, options: invocationOptions});
   return {
     ...commandResolver.cli(argv, {
       stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
@@ -147,7 +176,7 @@ export const buildJobSpec = ({kind, folder, options = {}, tempParent, runtime = 
         lyricsMode: options.lyricsMode,
       })]
       : kind === 'still'
-        ? resolveJobs(folder, options.output ?? null, {
+        ? resolveJobs(stillTarget, options.output ?? null, {
           exif: options.exif, sign: options.sign, photoCaption: options.photoCaption, dark: options.dark,
           portrait: options.format === 'portrait', square: options.format === 'square',
         }).jobs.map((job) => job.outPath)

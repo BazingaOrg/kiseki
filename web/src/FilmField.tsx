@@ -42,7 +42,7 @@ export const FilmField = ({folder, photos, settings, onSettingsChange, locked}: 
           挑胶片
         </button>
       </div>
-      <p className="make-field-hint">视频和静态图共用这里的选择。随时可以改，原照片不会被修改。</p>
+      <p className="make-field-hint">视频与静态图共用，不修改原图。</p>
       {presence.present ? (
         <Darkroom
           visible={presence.visible}

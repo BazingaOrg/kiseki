@@ -125,7 +125,12 @@ const App = () => {
         />
         {runtime && <FolderPicker runtime={runtime} onProjectSelected={selectProject} onInteractionStart={() => setProjectLoadError(null)} />}
         {!runtime && !runtimeUnavailable && <p className="hint">正在准备项目选择…</p>}
-        {runtimeUnavailable && <p className="hint hint-error" role="alert">无法读取运行环境。</p>}
+        {runtimeUnavailable && (
+          <p className="hint hint-error" role="alert">
+            无法读取运行环境。
+            <button type="button" className="link-button inline-retry" onClick={loadRuntime}>重试</button>
+          </p>
+        )}
         {projectLoadError && <p className="hint hint-error" role="alert">{projectLoadError}</p>}
       </main>
     );

@@ -5,8 +5,8 @@ import test from 'node:test';
 const source = (name: string) => readFile(new URL(`./${name}`, import.meta.url), 'utf8');
 
 test('motion uses component-level reduced-motion rules and keeps panel exits mounted', async () => {
-  const [indexCss, appCss, make, doctor, presence] = await Promise.all([
-    source('index.css'), source('App.css'), source('Make.tsx'), source('DoctorPanel.tsx'), source('useTransitionPresence.ts'),
+  const [indexCss, appCss, filmField, signature, doctor, presence] = await Promise.all([
+    source('index.css'), source('App.css'), source('FilmField.tsx'), source('SignaturePreview.tsx'), source('DoctorPanel.tsx'), source('useTransitionPresence.ts'),
   ]);
   const reducedMotion = appCss.slice(appCss.indexOf('@media (prefers-reduced-motion: reduce)'));
   const ordinaryPresence = appCss.slice(appCss.indexOf('.transition-presence {'), appCss.indexOf('}', appCss.indexOf('.transition-presence {')) + 1);
@@ -29,9 +29,9 @@ test('motion uses component-level reduced-motion rules and keeps panel exits mou
   assert.ok(presence.includes("event.currentTarget !== event.target || event.propertyName !== 'opacity' || desiredOpen.current"));
   assert.ok(presence.includes('const [generation, setGeneration] = useState(0);'));
   assert.ok(presence.includes('window.setTimeout'));
-  assert.ok(make.includes('aria-hidden={!expanded}'));
-  assert.ok(make.includes('onTransitionEnd={optionsPresence.onTransitionEnd}'));
-  assert.ok(make.includes("panel.setAttribute('inert', '')"));
+  assert.ok(filmField.includes('onExitEnd={presence.onTransitionEnd}'));
+  assert.match(signature, /linear 1 both/);
+  assert.doesNotMatch(signature, /linear infinite both/);
   assert.ok(doctor.includes('role="dialog"'));
   assert.ok(doctor.includes('aria-modal="true"'));
   assert.ok(doctor.includes("if (!visible) return null"));
@@ -63,7 +63,7 @@ test('featured render styles use abstract explanatory previews with motion safeg
   assert.match(make, /trim: 'full'/);
   assert.match(make, /speed: 'balanced'/);
   assert.match(make, /template: null/);
-  assert.match(make, /<FieldHelp label="了解歌词显示">当前歌词没有中文译文，将显示原文。<\/FieldHelp>/);
+  assert.match(make, /双语（无译文）/);
   assert.match(make, /<FieldHelp label="了解图片旁白">只在作品中显示已生成的文字，不会在制作时调用 AI。可以先到素材页生成或修改。<\/FieldHelp>/);
   assert.doesNotMatch(make, /改变照片布局、转场和字幕样式|抽象图形仅说明布局与动效|非品牌官方模拟，效果会受原片色彩和曝光影响。/);
   assert.doesNotMatch(make, /title=\{item\.hint\}/);
@@ -83,7 +83,6 @@ test('featured render styles use abstract explanatory previews with motion safeg
   assert.match(appCss, /@media \(max-width: 600px\) \{\s*\.field-help-tooltip \{\s*position: fixed;[\s\S]*right: 1rem;[\s\S]*bottom: 1rem;[\s\S]*left: 1rem;/);
   assert.match(appCss, /\.make-field-label \{\s*display: block;/);
   assert.match(appCss, /\.make-field-label-with-help \{\s*display: flex;[\s\S]*align-items: center;[\s\S]*gap: 0\.3rem;/);
-  assert.equal([...make.matchAll(/make-field-label make-field-label-with-help/g)].length, 1);
   assert.doesNotMatch(make, /约四分之一核心|约一半核心|几乎占满，风扇会转起来/);
   assert.doesNotMatch(make, /晴天 海边 午后|SAMPLE_CAPTION/);
 });

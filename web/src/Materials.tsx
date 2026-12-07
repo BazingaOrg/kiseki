@@ -28,7 +28,7 @@ const lyricsCandidateKey = (candidate: LyricsCandidate) => `${candidate.provider
 
 /** yt-dlp 给的是 "3:45" 这样的字符串;万一按秒给,也按秒格式化。 */
 const candidateDuration = (value: string | number | null): string =>
-  typeof value === 'number' ? formatTime(value) : (value ?? '?:??');
+  typeof value === 'number' ? formatTime(value) : (value ?? '时长未知');
 
 /** 与 cli/fetch.mjs 的 sanitizeFilePart 保持相同的窄规则，确认框展示实际落盘名。 */
 const sanitizeFilePart = (value: string): string => value
@@ -322,7 +322,10 @@ const LyricsSearch = ({project, locked, onDone}: {project: ProjectResponse; lock
                   disabled={installing !== null}
                   onClick={() => { void selectCandidate(candidate); }}
                 >
-                  <span className="fetch-candidate-title">{candidate.title}</span>
+                  <span className="fetch-candidate-title">
+                    <span>{candidate.title}</span>
+                    <span className="fetch-candidate-action">{installing === key ? '写入中…' : '预览'}</span>
+                  </span>
                   <span className="fetch-candidate-meta">
                     {candidate.artist} · {candidateDuration(candidate.duration)} · {candidate.sourceName ?? (candidate.provider === 'amll' ? 'AMLL' : 'LRCLIB')}
                     {candidate.provider === 'amll' && <span className="fetch-warn">可能含中文译文</span>}
@@ -440,6 +443,14 @@ const LyricsFetch = ({
     );
   }
 
+  if (project.audio === null && project.audioCount === 0) {
+    return (
+      <p className="hint lyrics-no-audio-hint">
+        放进或搜索一首歌后，可在这里在线匹配或本地识别歌词。
+      </p>
+    );
+  }
+
   return (
     <div className="fetch lyrics-empty-state">
       {instrumental ? <h3>上次识别没有发现人声</h3> : <h3>还没有歌词</h3>}
@@ -534,6 +545,10 @@ const MusicPanel = ({
   const running = job.status === 'running';
   const lyricsMode = useLyricsMode(project.path);
   const playableAudio = audioAssets.state === 'ready' ? audios[0] ?? null : null;
+  const [replacingLyrics, setReplacingLyrics] = useState(false);
+  useEffect(() => {
+    setReplacingLyrics(false);
+  }, [project.path, project.lyricsFile]);
   const {mediaProps: audioProps, state, toggle, seekTo, setVolume, toggleMute} = useAudioPlayer<HTMLAudioElement>(playableAudio ? mediaUrl(playableAudio) : null);
 
   return (
@@ -588,11 +603,23 @@ const MusicPanel = ({
         </div>
 
         <div className="material-song-lyrics">
-          <h3 className="material-song-label">
-            {lyricLines > 0
-              ? `歌词 · ${project.lyricsSource === 'lrc' ? '来自 .lrc' : '本地识别'}`
-              : '歌词'}
-          </h3>
+          <div className="material-song-label-row">
+            <h3 className="material-song-label">
+              {lyricLines > 0
+                ? `歌词 · ${project.lyricsSource === 'lrc' ? '来自 .lrc' : '本地识别'}`
+                : '歌词'}
+            </h3>
+            {lyricLines > 0 && lyricsAssets.state !== 'ambiguous' && capabilities.fetchLyrics.enabled && (
+              <button
+                type="button"
+                className="link-button material-lyrics-replace"
+                disabled={locked || assetBusy || running}
+                onClick={() => setReplacingLyrics((open) => !open)}
+              >
+                {replacingLyrics ? '收起搜索' : '更换歌词'}
+              </button>
+            )}
+          </div>
           {lyricsAssets.state !== 'empty' && (
             <AssetCollection
               collection={lyricsAssets}
@@ -602,6 +629,18 @@ const MusicPanel = ({
               onRename={(item, stem) => onAsset(item, 'rename', stem)}
               onDelete={(item) => onAsset(item, 'delete')}
             />
+          )}
+          {replacingLyrics && lyricLines > 0 && capabilities.fetchLyrics.enabled && (
+            <div className="lyrics-replace-box">
+              <LyricsSearch
+                project={project}
+                locked={locked}
+                onDone={() => {
+                  setReplacingLyrics(false);
+                  onRefresh();
+                }}
+              />
+            </div>
           )}
           {activeKind === 'lyrics' && job.status !== 'idle' ? (
             <JobPanel verb="识别" status={job.status} events={job.events} error={job.error} onCancel={job.cancel} onReset={onReset} resetLabel="收起" note="第一次识别要先下载 whisper 模型（几百 MB）。模型下载期间不会显示百分比，完成后会自动继续。" />
@@ -662,8 +701,12 @@ export const Materials = ({
   const lyricLines = project.lyrics?.length ?? 0;
   const running = job.status === 'running';
   const songBusy = (activeKind === 'fetch-audio' || activeKind === 'lyrics') && running;
-  const songNeedsAttention = audioAssets.state !== 'ready' || lyricsAssets.state === 'ambiguous' || lyricLines === 0;
-  const initialTab = photoTabRequest > 0 || activeKind === 'captions' ? 'photos' : songBusy || songNeedsAttention ? 'music' : 'photos';
+  const songAmbiguous = audioAssets.state === 'ambiguous' || lyricsAssets.state === 'ambiguous';
+  const initialTab = photoTabRequest > 0 || activeKind === 'captions'
+    ? 'photos'
+    : songBusy || (photos.length > 0 && songAmbiguous)
+      ? 'music'
+      : 'photos';
   const [tab, setTab] = useState<'photos' | 'music'>(initialTab);
   useEffect(() => {
     if (photoTabRequest > 0) setTab('photos');
@@ -722,7 +765,7 @@ export const Materials = ({
             <div className="photo-caption-manager">
               <div className="photo-caption-manager-copy">
                 <h3>图片旁白</h3>
-                <p>{captionCount} / {photos.length} 张照片已有旁白{editedCount > 0 ? ` · ${editedCount} 条由你修改` : ''}{captionCacheInvalid ? ' · 旧格式或损坏的缓存待清理' : storedCaptionCount > captionCount ? ` · ${storedCaptionCount - captionCount} 条失效记录` : ''}</p>
+                <p>{captionCount} / {photos.length} 张已有旁白{editedCount > 0 ? ` · ${editedCount} 条已改` : ''}{captionCacheInvalid ? ' · 旧缓存待清理' : storedCaptionCount > captionCount ? ` · ${storedCaptionCount - captionCount} 条旧照片缓存` : ''}</p>
               </div>
               {activeKind === 'captions' && job.status !== 'idle' ? (
                 <JobPanel verb="写旁白" status={job.status} events={job.events} error={job.error} onCancel={job.cancel} onReset={onReset} resetLabel="收起" />
@@ -748,7 +791,13 @@ export const Materials = ({
             />}
           </>
         ) : (
-          <p className="material-empty">把照片放进这个文件夹就行，jpg / png / webp 都可以 ：）</p>
+          <div className="material-empty-block">
+            <p className="material-empty">把照片放进这个文件夹就行，jpg / png / webp 都可以 ：）</p>
+            <p className="hint material-empty-detail">
+              扫描当前目录第一层照片：<code className="material-empty-path">{project.path}</code>
+            </p>
+            <button type="button" className="fetch-button" onClick={onRefresh}>重新扫描</button>
+          </div>
         )}
       </div>
 

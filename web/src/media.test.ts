@@ -63,12 +63,35 @@ test('photo controls expose one chronological toggle and no photo rename path', 
   assert.match(css, /box-shadow: 0 8px 24px rgba\(24, 22, 18, 0\.08\)/);
 });
 
-test('make output uses tabs', async () => {
+test('make output uses tabs and supports single or batch still export', async () => {
   const make = await readFile(new URL('./Make.tsx', import.meta.url), 'utf8');
   assert.match(make, /role="tablist" aria-label="输出方式"/);
   assert.match(make, /role="tabpanel" aria-labelledby=\{`make-output-tab-\$\{selectedTab\.kind\}`\}/);
-  assert.match(make, /const \[expanded, setExpanded\] = useState\(true\)/);
+  assert.match(make, /导出范围/);
+  assert.match(make, /导出这张/);
+  assert.match(make, /导出全部 \$\{photos\.length\} 张/);
+  assert.match(make, /checked=\{options\.sign\}/);
   assert.doesNotMatch(make, /输出倍率/);
+});
+
+test('first-use defaults, recovery actions, and distinct photo controls stay guarded', async () => {
+  const [app, picker, materials, grid, layout, workbench] = await Promise.all([
+    readFile(new URL('./App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('./FolderPicker.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('./Materials.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('./PhotoGrid.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('./photo-layout.ts', import.meta.url), 'utf8'),
+    readFile(new URL('./Workbench.tsx', import.meta.url), 'utf8'),
+  ]);
+  assert.match(app, /runtimeUnavailable[\s\S]*onClick=\{loadRuntime\}>重试/);
+  assert.match(picker, /failedDir[\s\S]*loadDirs\(failedDir\.path, failedDir\.parentColumn\)[\s\S]*重试/);
+  assert.match(materials, /重新扫描/);
+  assert.match(materials, /更换歌词/);
+  assert.match(materials, /project\.audio === null && project\.audioCount === 0/);
+  assert.match(grid, /重写旁白/);
+  assert.match(grid, />删图<\/button>/);
+  assert.match(layout, /return 'square';/);
+  assert.match(workbench, /sectionLockReason/);
 });
 
 test('theme mode has system, light and dark choices with a restrained transition', async () => {

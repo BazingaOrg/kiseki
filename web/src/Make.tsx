@@ -1,18 +1,18 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
-import {ChevronDown, Clapperboard, ImageDown, SlidersHorizontal} from 'lucide-react';
+import {Clapperboard, ImageDown} from 'lucide-react';
 
 import {DEFAULT_OUTRO_TEXT} from '../../cli/branding.mjs';
 import type {Capability, Capabilities, Remedy} from './capabilities';
 import {equivalentCommand} from './command';
 import {JobPanel} from './JobPanel';
+import {basename, thumbUrl} from './media';
 import {LYRICS_MODE_EVENT, lyricsModeStorageKey, type ProjectResponse} from './types';
 import {Blocked, CommandHint, Section} from './ui';
 import {FieldHelp} from './FieldHelp';
 import {SignaturePreview} from './SignaturePreview';
 import type {JobOptions} from './useJob';
 import {hasPhotoCaptionFailure, type useJob} from './useJob';
-import {useTransitionPresence} from './useTransitionPresence';
 import {useTabs} from './useTabs';
 import {FilmField} from './FilmField';
 import type {FilmSettings} from './types';
@@ -32,7 +32,10 @@ const constrainOptions = (kind: Kind, options: JobOptions): JobOptions => ({
     speed: 'balanced' as const,
     template: null,
     outroText: typeof options.outroText === 'string' ? options.outroText : DEFAULT_OUTRO_TEXT,
-  } : {}),
+    photo: undefined,
+  } : {
+    photo: typeof options.photo === 'string' && options.photo.trim() ? options.photo : null,
+  }),
 });
 
 const FORMAT_LABELS: {value: 'landscape' | 'portrait'; label: string}[] = [
@@ -65,6 +68,7 @@ const STILL_DEFAULTS: JobOptions = {
   format: 'landscape',
   scale: 2,
   signatureName: DEFAULT_SIGNATURE_NAME,
+  photo: null,
 };
 
 interface OptionsFormProps {
@@ -83,16 +87,73 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
     onChange({...options, [key]: value});
 
   const format = options.format === 'portrait' ? 'portrait' : 'landscape';
+  const selectedPhoto = kind === 'still' && options.photo && photos.includes(options.photo) ? options.photo : null;
+  const stillSingle = kind === 'still' && (photos.length <= 1 || selectedPhoto !== null);
+  const activeStillPhoto = selectedPhoto ?? photos[0] ?? null;
 
   return (
     <div className="make-form">
+      {kind === 'still' && photos.length > 0 && (
+        <div className="make-field still-target-field">
+          <span className="make-field-label">导出范围</span>
+          {photos.length > 1 ? (
+            <div className="make-radio-group" role="group" aria-label="导出范围">
+              <label className="make-radio">
+                <input
+                  type="radio"
+                  name="still-scope"
+                  checked={stillSingle}
+                  onChange={() => set('photo', activeStillPhoto)}
+                />
+                单张
+              </label>
+              <label className="make-radio">
+                <input
+                  type="radio"
+                  name="still-scope"
+                  checked={!stillSingle}
+                  onChange={() => set('photo', null)}
+                />
+                全部（{photos.length} 张）
+              </label>
+            </div>
+          ) : (
+            <p className="make-field-hint">当前目录共 1 张照片：{basename(photos[0])}</p>
+          )}
+          {stillSingle && photos.length > 1 && activeStillPhoto && (
+            <div className="still-photo-picker">
+              <div className="still-photo-picker-meta">
+                <span>当前选中：{basename(activeStillPhoto)}</span>
+                <span>{photos.indexOf(activeStillPhoto) + 1} / {photos.length}</span>
+              </div>
+              <ol className="still-photo-strip" aria-label="选择要导出的照片">
+                {photos.map((photoPath, idx) => {
+                  const active = photoPath === activeStillPhoto;
+                  const name = basename(photoPath);
+                  return (
+                    <li key={photoPath}>
+                      <button
+                        type="button"
+                        className={active ? 'still-photo-option still-photo-option-active' : 'still-photo-option'}
+                        aria-pressed={active}
+                        title={name}
+                        onClick={() => set('photo', photoPath)}
+                      >
+                        <img src={thumbUrl(photoPath, 160)} alt="" loading={idx < 16 ? 'eager' : 'lazy'} decoding="async" />
+                        <span>{name}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+        </div>
+      )}
       {filmField}
       {kind === 'render' && (
         <div className="make-field">
-          <span className="make-field-label make-field-label-with-help">
-            歌词显示
-            {!hasTranslation && <FieldHelp label="了解歌词显示">当前歌词没有中文译文，将显示原文。</FieldHelp>}
-          </span>
+          <span className="make-field-label">歌词显示</span>
           <div className="make-radio-group" role="group" aria-label="歌词显示">
             <label className="make-radio">
               <input type="radio" name="lyrics-mode" checked={options.lyricsMode === 'original' || (options.lyricsMode !== 'none' && !hasTranslation)} onChange={() => set('lyricsMode', 'original')} />
@@ -100,18 +161,13 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
             </label>
             <label className="make-radio">
               <input type="radio" name="lyrics-mode" disabled={!hasTranslation} checked={hasTranslation && options.lyricsMode !== 'original' && options.lyricsMode !== 'none'} onChange={() => set('lyricsMode', 'bilingual')} />
-              双语
+              {hasTranslation ? '双语' : '双语（无译文）'}
             </label>
             <label className="make-radio">
               <input type="radio" name="lyrics-mode" checked={options.lyricsMode === 'none'} onChange={() => set('lyricsMode', 'none')} />
               不显示
             </label>
           </div>
-          {options.lyricsMode === 'none' ? (
-            <p className="make-field-hint">成片不显示歌词，也不会重新下载或识别。</p>
-          ) : hasTranslation ? (
-            <p className="make-field-hint">原文在上，中文译文在下；切换不会重新下载歌词。</p>
-          ) : null}
         </div>
       )}
       <div className="make-field">
@@ -120,14 +176,18 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
           id={`${kind}-signature`}
           className="make-text-input"
           value={options.signatureName ?? ''}
-          placeholder="输入签名名字"
+          placeholder="输入你的名字（汉字用毛笔字）"
           onChange={(event) => {
             const signatureName = event.target.value;
-            if (kind === 'still' && signatureName.trim()) onChange({...options, signatureName, sign: true});
+            if (kind === 'still' && signatureName.trim() && !options.sign) onChange({...options, signatureName, sign: true});
             else set('signatureName', signatureName);
           }}
         />
-        <p className="make-field-hint">{kind === 'render' ? '片头默认签 Bazinga；可直接改名，汉字会用毛笔字。勾选「签名落款」后也会出现在照片上。' : '默认签 Bazinga；可直接改名，汉字会用毛笔字。'}</p>
+        <p className="make-field-hint">
+          {kind === 'render'
+            ? '默认签 Bazinga，可改成你的名字（汉字用毛笔字）；勾选「签名落款」也会印在照片上。'
+            : '默认签 Bazinga，可改成你的名字（汉字用毛笔字）；勾选下方「签名落款」后生效。'}
+        </p>
         <SignaturePreview name={options.signatureName ?? ''} />
       </div>
       {kind === 'render' && (
@@ -140,7 +200,7 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
             maxLength={80}
             onChange={(event) => set('outroText', event.target.value)}
           />
-          <p className="make-field-hint">出现在片尾白场。留空则不显示这句。有音乐时，下面另起一行写歌名和作者。</p>
+          <p className="make-field-hint">显示在片尾白场，留空则不显示。</p>
         </div>
       )}
       <div className="make-checkboxes">
@@ -151,20 +211,14 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
         <label className="make-checkbox">
           <input
             type="checkbox"
-            checked={options.sign || (kind === 'still' && Boolean(options.signatureName?.trim()))}
-            onChange={(e) => {
-              if (!e.target.checked && kind === 'still' && options.signatureName?.trim()) {
-                onChange({...options, sign: false, signatureName: ''});
-                return;
-              }
-              set('sign', e.target.checked);
-            }}
+            checked={options.sign}
+            onChange={(e) => set('sign', e.target.checked)}
           />
           签名落款
         </label>
         <label className="make-checkbox">
           <input type="checkbox" checked={options.dark} onChange={(e) => set('dark', e.target.checked)} />
-          暗色
+          暗色底
         </label>
       </div>
       <div className="make-field make-caption-field">
@@ -180,7 +234,7 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
           </label>
           <FieldHelp label="了解图片旁白">只在作品中显示已生成的文字，不会在制作时调用 AI。可以先到素材页生成或修改。</FieldHelp>
         </div>
-        <p className="make-field-hint">已有 {captionCount}/{photos.length} 张照片的旁白。{captionCount < photos.length && '缺少旁白的照片保持原样。'} <button type="button" className="link-button" onClick={onManageCaptions}>去素材页管理</button></p>
+        <p className="make-field-hint">已有 {captionCount}/{photos.length} 张旁白{captionCount < photos.length ? '，其余保持原样' : ''} · <button type="button" className="link-button" onClick={onManageCaptions}>去素材页管理</button></p>
       </div>
 
       <div className="make-field">
@@ -208,6 +262,7 @@ interface ActionCardProps {
   capability: Capability;
   folder: string;
   photos: string[];
+  hasAudio: boolean;
   onRemedy: (target: Remedy['target']) => void;
   onManageCaptions: () => void;
   job: ReturnType<typeof useJob>;
@@ -227,6 +282,7 @@ const ActionCard = ({
   capability,
   folder,
   photos,
+  hasAudio,
   onRemedy,
   onManageCaptions,
   job,
@@ -240,22 +296,29 @@ const ActionCard = ({
   outroText,
   filmField,
 }: ActionCardProps) => {
-  const [expanded, setExpanded] = useState(true);
-  const [options, setOptions] = useState<JobOptions>(kind === 'render' ? {...RENDER_DEFAULTS, outroText} : STILL_DEFAULTS);
+  const [options, setOptions] = useState<JobOptions>(() =>
+    kind === 'render'
+      ? {...RENDER_DEFAULTS, outroText}
+      : {...STILL_DEFAULTS, photo: photos[0] ?? null},
+  );
   const [submittedOptions, setSubmittedOptions] = useState<JobOptions | null>(null);
-  const optionsPresence = useTransitionPresence(expanded);
-  const optionsPanelRef = useRef<HTMLDivElement>(null);
   const lyricsModeKey = lyricsModeStorageKey(folder);
   const outroFolderRef = useRef(folder);
+  const prevKindRef = useRef(kind);
 
   useEffect(() => {
+    const kindChanged = prevKindRef.current !== kind;
+    prevKindRef.current = kind;
     setOptions((previous) => constrainOptions(kind, {
       ...previous,
       ...(kind === 'render'
         ? {lyricsMode: previous.lyricsMode === 'original' || previous.lyricsMode === 'none' ? previous.lyricsMode : 'bilingual'}
-        : {scale: previous.scale ?? 2}),
+        : {
+          scale: previous.scale ?? 2,
+          photo: kindChanged ? (photos[0] ?? null) : (previous.photo && photos.includes(previous.photo) ? previous.photo : previous.photo === null ? null : (photos[0] ?? null)),
+        }),
     }));
-  }, [kind]);
+  }, [kind, photos]);
 
   useEffect(() => {
     const folderChanged = outroFolderRef.current !== folder;
@@ -263,9 +326,9 @@ const ActionCard = ({
     setOptions((previous) => ({
       ...previous,
       outroText,
-      ...(folderChanged ? {signatureName: DEFAULT_SIGNATURE_NAME} : {}),
+      ...(folderChanged ? {signatureName: DEFAULT_SIGNATURE_NAME, photo: kind === 'still' ? (photos[0] ?? null) : undefined} : {}),
     }));
-  }, [folder, outroText]);
+  }, [folder, outroText, kind, photos]);
 
   useEffect(() => {
     if (kind !== 'render') return;
@@ -297,24 +360,33 @@ const ActionCard = ({
     setOptions((prev) => constrainOptions(kind, {...prev, ...job.snapshotOptions}));
   }, [isActive, job.snapshotOptions, kind, submittedOptions]);
 
-  useLayoutEffect(() => {
-    const panel = optionsPanelRef.current;
-    if (!panel) return;
-    if (expanded) panel.removeAttribute('inert');
-    else panel.setAttribute('inert', '');
-  }, [expanded, optionsPresence.present]);
+  const effectiveOptions = useMemo<JobOptions>(() => {
+    if (kind !== 'still') return options;
+    const validPhoto = options.photo && photos.includes(options.photo) ? options.photo : (photos.length === 1 ? photos[0] : null);
+    return {
+      ...options,
+      photo: validPhoto,
+      signatureName: options.sign ? options.signatureName : '',
+    };
+  }, [kind, options, photos]);
 
   const showJobPanel = isActive && job.status !== 'idle';
   const adjustLabel = kind === 'render' ? '调整参数再渲染' : '调整参数再导出';
   const handleAdjust = () => {
-    // 先保留并展开当前卡片的设置，再收起任务面板；不回填默认值。
-    setExpanded(true);
     onReset();
   };
   const command = useMemo(
-    () => equivalentCommand(kind, folder, options),
-    [kind, folder, options],
+    () => equivalentCommand(kind, folder, effectiveOptions),
+    [kind, folder, effectiveOptions],
   );
+  const submitLabel = kind === 'render'
+    ? '开始渲染'
+    : effectiveOptions.photo || photos.length <= 1
+      ? '导出这张'
+      : `导出全部 ${photos.length} 张`;
+  const readySummary = kind === 'render'
+    ? `${photos.length} 张照片 · ${hasAudio ? '配乐视频' : '无声视频'}`
+    : `共 ${photos.length} 张照片`;
 
   return (
       <div className={capability.enabled ? 'action-card' : 'action-card action-card-blocked'}>
@@ -339,32 +411,16 @@ const ActionCard = ({
         ) : (
           <>
             <div className="action-card-content">
-              <p className="action-ready">素材齐了，可以开工 ：）</p>
-              <button className="make-toggle" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
-                <SlidersHorizontal size={13} />
-                参数
-                <ChevronDown
-                  size={13}
-                  className={expanded ? 'make-toggle-icon make-toggle-icon-open' : 'make-toggle-icon'}
-                />
-              </button>
-              {optionsPresence.present && (
-                <div
-                  key={optionsPresence.generation}
-                  ref={optionsPanelRef}
-                  className={`transition-presence make-form-presence${optionsPresence.visible ? ' transition-presence-open' : ''}`}
-                  aria-hidden={!expanded}
-                  style={{pointerEvents: expanded ? undefined : 'none'}}
-                  onTransitionEnd={optionsPresence.onTransitionEnd}
-                >
-                  <OptionsForm kind={kind} photos={photos} options={options} onChange={handleOptionsChange} captionCount={captionCount} onManageCaptions={onManageCaptions} hasTranslation={hasTranslation} filmField={filmField} />
-                </div>
-              )}
+              <div className="action-ready-row">
+                <p className="action-ready">素材齐了，可以开工 ：）</p>
+                <span className="action-ready-meta">{readySummary}</span>
+              </div>
+              <OptionsForm kind={kind} photos={photos} options={options} onChange={handleOptionsChange} captionCount={captionCount} onManageCaptions={onManageCaptions} hasTranslation={hasTranslation} filmField={filmField} />
               {otherRunning && <p className="hint">另一项任务正在跑，等它结束再开始。</p>}
             </div>
             <div className="action-card-footer">
-              <button className="primary-button" disabled={otherRunning} onClick={() => { setSubmittedOptions(options); onStart(options); }}>
-                开始{KIND_VERB[kind]}
+              <button className="primary-button" disabled={otherRunning} onClick={() => { setSubmittedOptions(effectiveOptions); onStart(effectiveOptions); }}>
+                {submitLabel}
               </button>
               <CommandHint command={command} label="复制命令" />
             </div>
@@ -408,8 +464,8 @@ export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemed
 
   const tabs = useTabs({values: OUTPUT_KINDS, value: selectedKind, onValueChange: setSelectedKind, idPrefix: 'make-output'});
   const outputTabs: {kind: Kind; label: string; description: string; icon: ReactNode; capability: Capability}[] = [
-    {kind: 'render', label: '渲染相册视频', description: '把照片排成一支影像日记。有歌时会跟着音乐安排画面，没有歌也可以直接做成无声视频。', icon: <Clapperboard size={18} strokeWidth={1.5} />, capability: capabilities.renderVideo},
-    {kind: 'still', label: '导出静态图', description: '按成片同款视觉导出单张照片，可带 EXIF 展签，也可以填名字生成签名落款。', icon: <ImageDown size={18} strokeWidth={1.5} />, capability: capabilities.exportStill},
+    {kind: 'render', label: '渲染相册视频', description: '排成影像日记，无歌也能做无声视频', icon: <Clapperboard size={17} strokeWidth={1.5} />, capability: capabilities.renderVideo},
+    {kind: 'still', label: '导出静态图', description: '单张或批量导出成片同款静态图', icon: <ImageDown size={17} strokeWidth={1.5} />, capability: capabilities.exportStill},
   ];
   const selectedTab = outputTabs.find((tab) => tab.kind === selectedKind) ?? outputTabs[0];
   const filmField = <FilmField folder={project.path} photos={project.assets?.photos.items ?? []} settings={filmSettings} onSettingsChange={onFilmChange} locked={locked} />;
@@ -440,6 +496,7 @@ export const Make = ({filmSettings, onFilmChange, project, capabilities, onRemed
               capability={selectedKind === 'render' ? capabilities.renderVideo : capabilities.exportStill}
           folder={project.path}
           photos={project.photos}
+          hasAudio={project.audio !== null}
           onRemedy={onRemedy}
           onManageCaptions={onManageCaptions}
           job={job}

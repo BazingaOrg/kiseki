@@ -107,7 +107,14 @@ export const buildJobArgv = ({kind, folder, options = {}}) => {
     flags.push(...signatureFlags);
   }
 
+  let stillTarget = folder;
   if (kind === 'still') {
+    if (opts.photo !== undefined && opts.photo !== null && opts.photo !== '') {
+      if (typeof opts.photo !== 'string' || !opts.photo.trim() || /[\0\r\n]/.test(opts.photo)) {
+        throw new JobValidationError('photo', 'photo 必须是非空路径');
+      }
+      stillTarget = opts.photo.trim();
+    }
     flags.push(...signatureFlags);
     const scale = opts.scale === undefined ? 2 : opts.scale;
     if (typeof scale !== 'number' || !Number.isInteger(scale) || scale < 1 || scale > 4) {
@@ -118,7 +125,7 @@ export const buildJobArgv = ({kind, folder, options = {}}) => {
 
   if (opts.output !== undefined) flags.push('-o', opts.output);
 
-  return kind === 'still' ? ['still', folder, ...flags] : [folder, ...flags];
+  return kind === 'still' ? ['still', stillTarget, ...flags] : [folder, ...flags];
 };
 
 /**
