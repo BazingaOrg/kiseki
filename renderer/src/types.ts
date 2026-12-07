@@ -21,11 +21,16 @@ export type PhotoFilm = {
   sourceLook: SourceLook | null;
   date: string | null;
   seed: number;
+  /** 渲染前已在 Node 侧离线冲洗完成，浏览器跳过 canvas 二次冲洗与 delayRender。 */
+  predeveloped?: boolean;
+  predevelopedSize?: {width: number; height: number};
 };
 
 export type PhotoClip = {
   kind?: 'photo';
   src: string;
+  /** 渲染期预缩放/预冲洗后的内部 URL（不改写 clip.src，以保留确定性运镜哈希与旁白匹配）。 */
+  renderSrc?: string;
   start: number; // seconds; album fade begins here, crossfade is centered here
   end: number;
   transition: TransitionSpec;
@@ -110,6 +115,8 @@ export type TimelineMeta = {
   chapters?: {enabled: boolean; day_count: number; card_count: number};
   /** 渲染时注入的歌名和作者，不写回 timeline.json */
   audio_credit?: string;
+  /** 渲染前已预归一化的内部音频 URL，不写回 timeline.json */
+  renderAudio?: string;
 };
 
 export type Timeline = {

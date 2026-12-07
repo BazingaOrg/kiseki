@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -27,6 +28,7 @@ import {normalizePhotoKey} from './ai/photo-key.mjs';
 import {captionPageFromBrowser, fitStillCaption} from './ai/photo-caption-fit.mjs';
 import {cacheHit, loadCaptionCache, captionsPathFor} from './ai/photo-caption-cache.mjs';
 import {PREVIEW_WIDTH, readSourceStat, sourceIdentityRecord} from './image-identity.mjs';
+import {prepareRenderPhotos, resolveBoundedConcurrency} from './render-prep.mjs';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
@@ -222,7 +224,7 @@ export const runStill = async (opts, {runtime = sourceRuntimeLayout} = {}) => {
   let skippedExif = 0;
   let rendered = 0;
   let jobs = null;
-  let activePartial = null;
+  const activePartials = new Set();
   let primaryError = null;
   let didThrow = false;
   let startedAt = null;
@@ -330,8 +332,35 @@ export const runStill = async (opts, {runtime = sourceRuntimeLayout} = {}) => {
 
     exportTask = term.task('导出 still');
     exportTask.endLine();
+
+    const parallelism = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+    const stillConcurrency = resolveBoundedConcurrency({jobCount: preparedJobs.length, parallelism});
+
+    // 仅对启用了胶片效果的静态图离线预冲洗并缓存，避免无胶片单张静态图多绕一次编码。
+    const prepFiles = [];
+    const filmedStillClips = preparedJobs
+      .filter((job) => filmByAbsPath.has(job.absPath))
+      .map((job) => ({src: job.src, absPath: job.absPath, film: filmByAbsPath.get(job.absPath)}));
+    const preparedStillByKey = new Map();
+    if (filmedStillClips.length > 0) {
+      const stillMaxEdge = Math.max(1024, Math.ceil(Math.max(canvas.width, canvas.height) * opts.scale));
+      const absBySrc = new Map(filmedStillClips.map((item) => [item.src, item.absPath]));
+      const prepared = await prepareRenderPhotos(filmedStillClips, {
+        resolvePhotoPath: (src) => absBySrc.get(src),
+        maxEdge: stillMaxEdge,
+        bakedGrain: true,
+        runtime,
+        concurrency: stillConcurrency,
+        onProgress: (value) => progress.update('Preparing photos', value),
+      });
+      progress.endLine();
+      prepFiles.push(...prepared.prepFiles);
+      for (const [k, v] of prepared.preparedByKey.entries()) preparedStillByKey.set(k, v);
+    }
+
     const bundled = await bundleRenderer(resolved.publicDir, {
       runtime,
+      prepFiles,
       onProgress: (value) => progress.update('Bundling code', value),
     });
     cleanup = bundled.cleanup;
@@ -356,26 +385,50 @@ export const runStill = async (opts, {runtime = sourceRuntimeLayout} = {}) => {
     const composition = await selectComposition({serveUrl: bundled.serveUrl, id: 'Still', inputProps: compositionInputProps, logLevel: 'error', puppeteerInstance: browser});
     term.detail(formatStillDiagnostics({canvas, scale: opts.scale, jobs: preparedJobs}));
     const captionPage = captionTexts.size > 0 ? await captionPageFromBrowser(browser, bundled.serveUrl) : null;
+    const captionsFilePath = captionsPathFor(resolved.canvasFolder);
+    let cachedCaptions = null;
+    let cachedCaptionsSig = null;
+    const readCaptionCacheFresh = () => {
+      let sig = 'missing';
+      try {
+        const stat = fs.statSync(captionsFilePath);
+        sig = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+      } catch {}
+      if (cachedCaptions && cachedCaptionsSig === sig) return cachedCaptions;
+      cachedCaptions = loadCaptionCache(captionsFilePath);
+      cachedCaptionsSig = sig;
+      return cachedCaptions;
+    };
     let skippedLayout = 0;
+
+    // 旁白排版共用同一个 captionPage，先串行算好再进入并发 renderStill 池，避免多任务抢占同一页面。
+    const preparedEntries = [];
     for (let i = 0; i < preparedJobs.length; i++) {
       const job = preparedJobs[i];
       const key = normalizePhotoKey(resolved.canvasFolder, job.absPath);
       const captionSources = key && captionTexts.has(key) ? [{absPath: job.absPath, key}] : [];
       if (captionSources.length > 0) {
-        assertUnchangedSources(resolved.canvasFolder, captionSources, loadCaptionCache(captionsPathFor(resolved.canvasFolder)));
+        assertUnchangedSources(resolved.canvasFolder, captionSources, readCaptionCacheFresh());
       }
+      const rawFilm = filmByAbsPath.has(job.absPath) ? filmByAbsPath.get(job.absPath) : null;
+      const filmKey = rawFilm && rawFilm.strength > 0 ? JSON.stringify(rawFilm) : '';
+      const prepped = rawFilm ? preparedStillByKey.get(`${job.src}\0${filmKey}`) : null;
       const inputProps = {
-        src: job.src,
+        src: prepped ? prepped.url : job.src,
         background: canvas.background,
         photoScale: canvas.photo_scale,
         width: canvas.width,
         height: canvas.height,
         ...signatureProps,
         exif: job.exifProps ?? null,
-        ...(filmByAbsPath.has(job.absPath) ? {film: filmByAbsPath.get(job.absPath)} : {}),
+        ...(rawFilm ? {
+          film: prepped
+            ? {...rawFilm, predeveloped: true, predevelopedSize: {width: prepped.width, height: prepped.height}}
+            : rawFilm,
+        } : {}),
       };
       if (opts.photoCaption && key && captionTexts.get(key)) {
-        const cache = loadCaptionCache(captionsPathFor(resolved.canvasFolder));
+        const cache = readCaptionCacheFresh();
         const item = cache.items[key];
         const visualScale = Math.min(canvas.width, canvas.height) / 1080;
         inputProps.caption = captionTexts.get(key);
@@ -393,42 +446,56 @@ export const runStill = async (opts, {runtime = sourceRuntimeLayout} = {}) => {
         });
         if (!inputProps.captionLayout) skippedLayout += 1;
       }
-
-      fs.mkdirSync(path.dirname(job.outPath), {recursive: true});
-
-      activePartial = createPartialOutput(job.outPath, taskId);
-      if (captionSources.length > 0) {
-        assertUnchangedSources(resolved.canvasFolder, captionSources, loadCaptionCache(captionsPathFor(resolved.canvasFolder)));
-      }
-      await renderStill({
-        serveUrl: bundled.serveUrl,
-        // selectComposition 只做一次以复用相同画布元数据;其 resolved props
-        // 必须按 job 更新,否则首次选择时的 exif:null 会覆盖动态 inputProps.
-        composition: {...composition, props: inputProps},
-        inputProps,
-        output: activePartial,
-        imageFormat: 'png',
-        scale: opts.scale,
-        overwrite: true,
-        logLevel: 'error',
-        puppeteerInstance: browser,
-        onBrowserLog: ({type, text}) => {
-          if (type === 'error' || type === 'warning') {
-            progress.println(`[browser ${type}] ${text}`);
-          }
-        },
-      });
-
-      if (captionSources.length > 0) {
-        assertUnchangedSources(resolved.canvasFolder, captionSources, loadCaptionCache(captionsPathFor(resolved.canvasFolder)));
-      }
-      commitAtomicOutput(job.outPath, activePartial, {taskId});
-      activePartial = null;
-
-      progress.update(stillProgressLabel(i), (i + 1) / preparedJobs.length, 'Rendering still');
-      progress.println(`→ ${job.outPath}`);
-      rendered++;
+      preparedEntries.push({job, captionSources, inputProps});
     }
+
+    let cursor = 0;
+    let finishedCount = 0;
+    const renderOneStill = async () => {
+      while (cursor < preparedEntries.length) {
+        const current = cursor;
+        cursor += 1;
+        const {job, captionSources, inputProps} = preparedEntries[current];
+        fs.mkdirSync(path.dirname(job.outPath), {recursive: true});
+
+        const partial = createPartialOutput(job.outPath, taskId);
+        activePartials.add(partial);
+        if (captionSources.length > 0) {
+          assertUnchangedSources(resolved.canvasFolder, captionSources, readCaptionCacheFresh());
+        }
+        await renderStill({
+          serveUrl: bundled.serveUrl,
+          // selectComposition 只做一次以复用相同画布元数据;其 resolved props
+          // 必须按 job 更新,否则首次选择时的 exif:null 会覆盖动态 inputProps.
+          composition: {...composition, props: inputProps},
+          inputProps,
+          output: partial,
+          imageFormat: 'png',
+          scale: opts.scale,
+          overwrite: true,
+          logLevel: 'error',
+          puppeteerInstance: browser,
+          onBrowserLog: ({type, text}) => {
+            if (type === 'error' || type === 'warning') {
+              progress.println(`[browser ${type}] ${text}`);
+            }
+          },
+        });
+
+        if (captionSources.length > 0) {
+          assertUnchangedSources(resolved.canvasFolder, captionSources, readCaptionCacheFresh());
+        }
+        commitAtomicOutput(job.outPath, partial, {taskId});
+        activePartials.delete(partial);
+
+        finishedCount += 1;
+        rendered += 1;
+        progress.update(stillProgressLabel(finishedCount - 1), finishedCount / preparedEntries.length, 'Rendering still');
+        progress.println(`→ ${job.outPath}`);
+      }
+    };
+
+    await Promise.all(Array.from({length: stillConcurrency}, renderOneStill));
     if (skipped > 0) progress.println(`└ 跳过 ${skipped} 张已存在(--skip-existing)`);
     if (skippedExif > 0) progress.println(`└ 跳过 ${skippedExif} 张 EXIF 信息不足`);
     if (skippedLayout > 0) progress.println(`└ 旁白排版跳过 ${skippedLayout} 张`);
@@ -451,7 +518,10 @@ export const runStill = async (opts, {runtime = sourceRuntimeLayout} = {}) => {
     };
 
     try {
-      if (activePartial) tryCleanup('删除 partial 输出', () => removePartialOutput(activePartial));
+      for (const partial of activePartials) {
+        tryCleanup('删除 partial 输出', () => removePartialOutput(partial));
+      }
+      activePartials.clear();
     } finally {
       try {
         if (progress) tryCleanup('结束进度', () => progress.finish());

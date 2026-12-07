@@ -153,6 +153,18 @@ export const develop = (image, {roll: rollId, strength = 1, sourceLook = null, g
   if (!roll || strength <= 0) return out;
   const amount = effectiveStrength(roll.id, Math.min(1, strength), sourceLook);
   const fx = roll.effects;
+  const e = amount.effects;
+  const halation = fx.halation * e;
+  const bloom = fx.bloom * e;
+  const vignette = fx.vignette * e;
+  const flash = fx.flash * e;
+  const grainAmount = grain ? fx.grain * e : 0;
+  const hasGlow = halation > 0.001 || bloom > 0.001;
+  const hasRadial = vignette > 0 || flash > 0;
+  const hasStamp = Boolean(roll.stamp && date);
+  if (amount.color <= 0 && !hasGlow && !hasRadial && grainAmount <= 0 && !hasStamp) {
+    return out;
+  }
   const lut = lutForRoll(roll);
   const src = image.data;
   const graded = new Float32Array(W * H * 3);
@@ -172,13 +184,7 @@ export const develop = (image, {roll: rollId, strength = 1, sourceLook = null, g
       graded[j + 2] = b;
     }
   }
-  const e = amount.effects;
-  const halation = fx.halation * e;
-  const bloom = fx.bloom * e;
-  const glow = halation > 0.001 || bloom > 0.001 ? highlightGlow(graded, W, H) : null;
-  const vignette = fx.vignette * e;
-  const flash = fx.flash * e;
-  const grainAmount = grain ? fx.grain * e : 0;
+  const glow = hasGlow ? highlightGlow(graded, W, H) : null;
   const scale = grainScale(H, fx.grainSize);
   const ax = W / H;
   const diag = Math.hypot(ax * 0.5, 0.5);
@@ -186,7 +192,6 @@ export const develop = (image, {roll: rollId, strength = 1, sourceLook = null, g
   const gp = [0, 0, 0];
   const c = [0, 0, 0];
   const data = out.data;
-  const hasRadial = vignette > 0 || flash > 0;
   for (let y = 0; y < H; y++) {
     const v = (y + 0.5) / H - 0.5;
     const v2 = v * v;

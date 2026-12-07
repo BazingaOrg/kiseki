@@ -173,7 +173,7 @@ export const Diary: React.FC<Timeline> = ({meta, photos, subtitles}) => {
     <AbsoluteFill style={{backgroundColor: meta.background}}>
       {meta.audio ? (
         <Audio
-          src={staticFile(meta.audio.replace(/^\.\//, ''))}
+          src={meta.renderAudio?.startsWith('/.kiseki-prep/') ? meta.renderAudio : staticFile(meta.audio.replace(/^\.\//, ''))}
           volume={(f) => interpolate(f, [audioFadeStart, durationInFrames - 1], [1, 0], clamp)}
         />
       ) : null}

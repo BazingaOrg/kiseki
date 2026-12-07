@@ -9,7 +9,7 @@ import type {PhotoClip, TimelineMeta} from './types';
 
 export type OpeningRecapVariant = 'diary' | 'cut' | 'filmstrip' | 'polaroid';
 
-const toStatic = (src: string) => staticFile(src.replace(/^\.\//, ''));
+const toStatic = (src: string) => (src.startsWith('/.kiseki-prep/') ? src : staticFile(src.replace(/^\.\//, '')));
 
 const PolaroidCard: React.FC<{
   clip: PhotoClip;
@@ -29,7 +29,7 @@ const PolaroidCard: React.FC<{
     }}
   >
     <FilmImg
-      src={toStatic(clip.src)}
+      src={toStatic(clip.renderSrc ?? clip.src)}
       film={clip.film}
       style={{display: 'block', maxWidth, maxHeight, objectFit: 'contain', background: '#000'}}
     />
@@ -108,7 +108,7 @@ export const OpeningRecap: React.FC<{
         <AbsoluteFill style={{...motionStyle, justifyContent: 'center', alignItems: 'center'}}>
           <FilmImg
             key={clip.src}
-            src={toStatic(clip.src)}
+            src={toStatic(clip.renderSrc ?? clip.src)}
             film={clip.film}
             style={{
               display: 'block',
@@ -139,7 +139,7 @@ export const OpeningRecap: React.FC<{
             return (
               <FilmImg
                 key={`${item.src}-${item.start}`}
-                src={toStatic(item.src)}
+                src={toStatic(item.renderSrc ?? item.src)}
                 film={item.film}
                 grain="none"
                 style={{
@@ -164,7 +164,7 @@ export const OpeningRecap: React.FC<{
       <div style={motionStyle}>
         <FramedPhoto
           key={clip.src}
-          src={toStatic(clip.src)}
+          src={toStatic(clip.renderSrc ?? clip.src)}
           film={clip.film}
           maxWidth={meta.width * photoScale}
           maxHeight={meta.height * photoScale}

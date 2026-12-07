@@ -13,6 +13,7 @@ import type {JobEvent, JobStatus} from './useJob';
  * 认不出的标签原样显示,好过显示一个空白。
  */
 const STAGE_LABELS: Record<string, string> = {
+  'Preparing photos': '预处理照片',
   'Bundling code': '打包渲染器',
   'Rendering frames': '渲染画面',
   'Encoding video': '编码视频',

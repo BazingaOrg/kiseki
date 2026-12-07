@@ -39,8 +39,32 @@ export const matchesIfNoneMatch = (raw, etag) => {
 
 export const MAX_CACHE_ENTRIES = 2000;
 const CACHE_ENTRY_RE = /^[a-f0-9]{40}\.jpg$/;
+const STALE_TMP_RE = /^[a-f0-9]{40}\.jpg\.\d+\.[a-f0-9]{8}\.tmp\.jpg$/;
+const STALE_TMP_MS = 10 * 60 * 1000;
+
+export const pruneStaleThumbTemps = (dir = defaultCacheDir(sourceRuntimeLayout), now = Date.now()) => {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of entries) {
+    if (!STALE_TMP_RE.test(name)) continue;
+    const full = path.join(dir, name);
+    try {
+      if (now - fs.statSync(full).mtimeMs >= STALE_TMP_MS) {
+        fs.rmSync(full, {force: true});
+        removed += 1;
+      }
+    } catch {}
+  }
+  return removed;
+};
 
 export const pruneCache = (dir = defaultCacheDir(sourceRuntimeLayout), limit = MAX_CACHE_ENTRIES) => {
+  pruneStaleThumbTemps(dir);
   let entries;
   try {
     // 只处理本服务以 SHA-1 cache key 命名的产物,绝不顺手删目录里的其他文件.
@@ -75,6 +99,7 @@ export const createPruner = () => {
     generatedCount += 1;
     if (!sessionChecked) {
       sessionChecked = true;
+      pruneStaleThumbTemps(dir);
       try {
         generatedCount = fs.readdirSync(dir).filter((name) => CACHE_ENTRY_RE.test(name)).length;
       } catch {

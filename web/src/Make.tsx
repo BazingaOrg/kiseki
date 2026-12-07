@@ -139,7 +139,7 @@ const OptionsForm = ({kind, photos, options, onChange, captionCount, onManageCap
                         title={name}
                         onClick={() => set('photo', photoPath)}
                       >
-                        <img src={thumbUrl(photoPath, 160)} alt="" loading={idx < 16 ? 'eager' : 'lazy'} decoding="async" />
+                        <img src={thumbUrl(photoPath, 400)} alt="" loading={idx < 16 ? 'eager' : 'lazy'} decoding="async" />
                         <span>{name}</span>
                       </button>
                     </li>

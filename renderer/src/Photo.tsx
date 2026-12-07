@@ -17,7 +17,7 @@ import type {PhotoClip} from './types';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
-const toStatic = (src: string) => staticFile(src.replace(/^\.\//, ''));
+const toStatic = (src: string) => (src.startsWith('/.kiseki-prep/') ? src : staticFile(src.replace(/^\.\//, '')));
 
 /**
  * 单页照片:画布背景 + 居中安全框 + 中性展陈光影。
@@ -132,7 +132,7 @@ export const Photo: React.FC<{
     const framed = (
       <div style={{position: 'relative', display: 'inline-flex', maxWidth: '100%'}}>
         <FramedPhoto
-          src={toStatic(clip.src)}
+          src={toStatic(clip.renderSrc ?? clip.src)}
           film={clip.film}
           maxWidth={maxWidth}
           maxHeight={maxHeight}

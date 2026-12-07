@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import {cacheKey, createPruner, etagFor, matchesIfNoneMatch, normalizeWidth, pruneCache, resolveThumb, runFfmpeg, THUMB_CONCURRENCY} from './thumb.mjs';
+import {cacheKey, createPruner, etagFor, matchesIfNoneMatch, normalizeWidth, pruneCache, pruneStaleThumbTemps, resolveThumb, runFfmpeg, THUMB_CONCURRENCY} from './thumb.mjs';
 
 const makeTempRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kiseki-thumb-'));
 
@@ -312,4 +312,21 @@ test('pruner 冷启动校准真实数量,之后只在计数超限时才扫盘修
   // 第 6 次生成后计数 6 > 5 → 修剪:9 → 4,删 5
   assert.equal(pruner(dir, limit), 5);
   assert.equal(fs.readdirSync(dir).length, 4);
+});
+
+test('pruneStaleThumbTemps removes abandoned tmp files without touching active ones or unrelated files', () => {
+  const dir = makeTempRoot();
+  const hash = 'a'.repeat(40);
+  const stale = path.join(dir, `${hash}.jpg.1234.deadbeef.tmp.jpg`);
+  const fresh = path.join(dir, `${hash}.jpg.5678.cafebabe.tmp.jpg`);
+  const foreign = path.join(dir, 'notes.tmp.jpg');
+  for (const file of [stale, fresh, foreign]) fs.writeFileSync(file, 'x');
+  const oldDate = new Date(Date.now() - 20 * 60 * 1000);
+  fs.utimesSync(stale, oldDate, oldDate);
+  fs.utimesSync(foreign, oldDate, oldDate);
+
+  assert.equal(pruneStaleThumbTemps(dir), 1);
+  assert.equal(fs.existsSync(stale), false);
+  assert.equal(fs.existsSync(fresh), true);
+  assert.equal(fs.existsSync(foreign), true);
 });

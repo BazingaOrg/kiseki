@@ -35,7 +35,7 @@ const isPhotoClip = (clip: VisualClip | undefined): clip is PhotoClip =>
 const isChapterClip = (clip: VisualClip | undefined): clip is Extract<VisualClip, {kind: 'chapter'}> =>
   clip?.kind === 'chapter';
 
-const toStatic = (src: string) => staticFile(src.replace(/^\.\//, ''));
+const toStatic = (src: string) => (src.startsWith('/.kiseki-prep/') ? src : staticFile(src.replace(/^\.\//, '')));
 
 export const PolaroidWall: React.FC<Timeline> = ({meta, photos, subtitles}) => {
   const frame = useCurrentFrame();
@@ -125,7 +125,7 @@ export const PolaroidWall: React.FC<Timeline> = ({meta, photos, subtitles}) => {
     <AbsoluteFill style={{backgroundColor: meta.background}}>
       {meta.audio ? (
         <Audio
-          src={staticFile(meta.audio.replace(/^\.\//, ''))}
+          src={meta.renderAudio?.startsWith('/.kiseki-prep/') ? meta.renderAudio : staticFile(meta.audio.replace(/^\.\//, ''))}
           volume={(f) => interpolate(f, [audioFadeStart, durationInFrames - 1], [1, 0], clamp)}
         />
       ) : null}
@@ -153,7 +153,7 @@ export const PolaroidWall: React.FC<Timeline> = ({meta, photos, subtitles}) => {
             >
               <div style={{position: 'relative', display: 'inline-flex', maxWidth: '100%'}}>
                 <FilmImg
-                  src={toStatic(clip.src)}
+                  src={toStatic(clip.renderSrc ?? clip.src)}
                   film={clip.film}
                   style={{
                     display: 'block',

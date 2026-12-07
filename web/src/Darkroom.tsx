@@ -7,7 +7,7 @@ import type {Roll, SourceLook} from '../../film/src/index.mjs';
 import {fetchExif, saveFilm} from './api';
 import {FilmCompare} from './FilmCompare';
 import {usePhotoStrip} from './usePhotoStrip';
-import {developPreview, seedFor} from './film-preview';
+import {developPreview, releasePreviewCache, seedFor} from './film-preview';
 import {ALL_TAG, createFilmSaveQueue, effectiveChoice, filmViewAction, filmViewLabel, inverseFilmPatch, nextFilmViewMode, rollsForTag, swapFilmViewMode} from './film-state';
 import type {FilmViewMode} from './film-state';
 import type {TransitionEvent} from 'react';
@@ -17,8 +17,9 @@ import type {AssetItem, FilmPatch, FilmSettings} from './types';
 type Scope = 'roll' | 'photo';
 
 const STAGE_WIDTH = 1280;
-const CARD_WIDTH = 240;
-const STRIP_WIDTH = 160;
+// 复用 PhotoGrid 的 400px 缩略图缓存，避免进暗房再二次触发整目录 ffmpeg 缩略图生成。
+const CARD_WIDTH = 400;
+const STRIP_WIDTH = 400;
 
 type PreviewState = {key: string; url: string | null; error: string | null};
 
@@ -93,11 +94,15 @@ const useStagePreview = (request: StageRequest, enabled: boolean, retry: number)
     if (!enabled) return;
     let active = true;
     const generate = async () => {
-      const effectSrc = await developPreview({url: request.originalSrc, roll: request.roll, strength: request.strength, sourceLook: request.sourceLook, grain: true, seed: request.seed, date: request.date, priority: 'high'});
+      const effectSrc = await developPreview({url: request.originalSrc, roll: request.roll, strength: request.strength, sourceLook: request.sourceLook, grain: true, seed: request.seed, date: request.date, priority: 'high', slot: 'stage'});
       const [imageSize] = await Promise.all([decodePreview(request.originalSrc), decodePreview(effectSrc)]);
       if (active) { setFrame({key, value: {...request, effectSrc, imageSize}}); setFailure(null); }
     };
-    generate().catch(() => { if (active) setFailure({key, message: '预览没能生成，请重试。'}); });
+    generate().catch((err) => {
+      if (active && !(err instanceof DOMException && err.name === 'AbortError')) {
+        setFailure({key, message: '预览没能生成，请重试。'});
+      }
+    });
     return () => { active = false; };
   }, [key, enabled]);
   const error = failure?.key === key ? failure.message : null;
@@ -270,7 +275,10 @@ export const Darkroom = ({folder, photos, settings, onSettingsChange, onClose, v
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     doneRef.current?.focus();
-    return () => previousFocus?.focus();
+    return () => {
+      releasePreviewCache();
+      previousFocus?.focus();
+    };
   }, []);
 
   const trapFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {

@@ -33,7 +33,7 @@ export type StillProps = {
   film?: PhotoFilm | null;
 };
 
-const toStatic = (src: string) => staticFile(src.replace(/^\.\//, ''));
+const toStatic = (src: string) => (src.startsWith('/.kiseki-prep/') ? src : staticFile(src.replace(/^\.\//, '')));
 
 /**
  * 静态导出 composition:与视频同款展陈框;可选 EXIF 展签(照片左 + 信息右,整体居中)。

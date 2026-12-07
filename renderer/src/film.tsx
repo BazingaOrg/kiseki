@@ -57,7 +57,8 @@ const developToUrl = async (src: string, film: PhotoFilm, limit: number, grain: 
   });
   source.data.set(result.data);
   context.putImageData(source, 0, 0);
-  return {url: await canvasBlobUrl(canvas, 'image/png'), width, height};
+  // 静态导出(grain=baked)保留无损 PNG；视频帧中间产物走高质量 JPEG，大幅降低浏览器内编码耗时与内存。
+  return {url: await canvasBlobUrl(canvas, grain ? 'image/png' : 'image/jpeg'), width, height};
 };
 
 const developedUrl = (src: string, film: PhotoFilm, limit: number, grain: boolean) => {
@@ -198,8 +199,19 @@ export const FilmImg: React.FC<{
   const rawLimit = Math.ceil(Math.max(Number(style.maxWidth) || 0, Number(style.maxHeight) || 0, Number(style.height) || 0) * 1.5);
   const limit = bucketLimit(rawLimit);
   const activeFilm = film && film.strength > 0 ? film : null;
-  const image = useFilmImage(src, activeFilm, limit, grain);
+  const predeveloped = Boolean(activeFilm?.predeveloped);
+  const image = useFilmImage(src, predeveloped ? null : activeFilm, limit, grain);
   if (!activeFilm) return <Img src={src} style={style} />;
+  if (predeveloped) {
+    if (grain !== 'live') return <Img src={src} style={style} />;
+    const size = activeFilm.predevelopedSize ?? {width: limit, height: limit};
+    return (
+      <span style={{position: 'relative', display: 'inline-flex', ...wrapperStyle}}>
+        <Img src={src} style={style} />
+        <FilmGrain film={activeFilm} photoHeight={displayHeight({url: src, ...size}, style)} />
+      </span>
+    );
+  }
   if (!image) return null;
   if (grain !== 'live') return <Img src={image.url} style={style} />;
   return (

@@ -227,10 +227,16 @@ test('normal and draft render settings preserve fps while changing transfer and 
   });
 });
 
-test('formal renders use reduced capture concurrency unless it is explicitly set', () => {
-  assert.equal(resolveCaptureSettings({parallelism: 10, envConcurrency: ''}).concurrency, 1);
-  assert.equal(resolveCaptureSettings({draft: true, parallelism: 10, envConcurrency: ''}).concurrency, 5);
-  assert.equal(resolveCaptureSettings({parallelism: 10, envConcurrency: '3'}).concurrency, 3);
+test('formal renders scale concurrency by CPU and memory unless explicitly overridden', () => {
+  const GiB = 1024 ** 3;
+  // 4GB / 8GB / 16GB / 32GB 机器按内存预算与硬上限自适应
+  assert.equal(resolveCaptureSettings({parallelism: 10, totalMemBytes: 4 * GiB, envConcurrency: ''}).concurrency, 1);
+  assert.equal(resolveCaptureSettings({parallelism: 10, totalMemBytes: 8 * GiB, envConcurrency: ''}).concurrency, 2);
+  assert.equal(resolveCaptureSettings({parallelism: 10, totalMemBytes: 16 * GiB, envConcurrency: ''}).concurrency, 4);
+  assert.equal(resolveCaptureSettings({parallelism: 16, totalMemBytes: 32 * GiB, envConcurrency: ''}).concurrency, 4);
+  assert.equal(resolveCaptureSettings({draft: true, parallelism: 10, totalMemBytes: 16 * GiB, envConcurrency: ''}).concurrency, 5);
+  assert.equal(resolveCaptureSettings({draft: true, parallelism: 10, totalMemBytes: 8 * GiB, envConcurrency: ''}).concurrency, 2);
+  assert.equal(resolveCaptureSettings({parallelism: 10, totalMemBytes: 8 * GiB, envConcurrency: '3'}).concurrency, 3);
 });
 
 test('render diagnostics use the final composition and effective concurrency', () => {

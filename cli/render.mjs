@@ -28,6 +28,7 @@ import {resolveVideoPhotoScale} from '../renderer/src/photoCaptionLayout.mjs';
 import {assertUnchangedSources} from './ai/photo-caption-service.mjs';
 import {PREVIEW_WIDTH, readSourceStat, sourceIdentityRecord} from './image-identity.mjs';
 import {scanSingleFrameDiscontinuities} from './render-frame-integrity.mjs';
+import {DEFAULT_HARD_CONCURRENCY_CAP, prepareNormalizedAudio, prepareRenderPhotos, resolveBoundedConcurrency, resolveMemoryConcurrencyCap} from './render-prep.mjs';
 
 export const detectParallelism = (osModule = os) =>
   typeof osModule.availableParallelism === 'function'
@@ -61,9 +62,17 @@ export const resolveRenderSettings = (
   };
 };
 
-export const resolveCaptureSettings = ({draft = false, envConcurrency = process.env.KISEKI_CONCURRENCY, parallelism = detectParallelism()} = {}) => {
+export const resolveCaptureSettings = ({
+  draft = false,
+  envConcurrency = process.env.KISEKI_CONCURRENCY,
+  parallelism = detectParallelism(),
+  totalMemBytes = os.totalmem(),
+} = {}) => {
   const requested = resolveRenderSettings({draft, envConcurrency, parallelism});
-  return !draft && !envConcurrency ? {...requested, concurrency: 1} : requested;
+  if (envConcurrency !== undefined && envConcurrency !== '') return requested;
+  const memCap = resolveMemoryConcurrencyCap(totalMemBytes);
+  const cap = draft ? memCap : Math.min(memCap, DEFAULT_HARD_CONCURRENCY_CAP);
+  return {...requested, concurrency: Math.max(1, Math.min(requested.concurrency, cap))};
 };
 
 export const readTimeline = (timelinePath, readFileSync = fs.readFileSync) =>
@@ -352,7 +361,65 @@ const main = async () => {
   const browserExecutable = resolveChromeExecutable(sourceRuntimeLayout.chromium);
   try {
     fs.mkdirSync(path.dirname(outputPath), {recursive: true});
+
+    const prepFiles = [];
+    const maxEdge = Math.max(
+      1024,
+      Math.ceil((Math.max(inputProps.meta.width, inputProps.meta.height) * renderSettings.scale * 1.15) / 128) * 128,
+    );
+    const photoClipsForPrep = (inputProps.photos ?? []).filter(isFilmPhotoClip);
+    if (photoClipsForPrep.length > 0) {
+      const prepConcurrency = resolveBoundedConcurrency({parallelism: detectParallelism()});
+      const prepared = await prepareRenderPhotos(photoClipsForPrep, {
+        resolvePhotoPath: (src) => path.join(publicDir, src),
+        maxEdge,
+        bakedGrain: false,
+        runtime: sourceRuntimeLayout,
+        concurrency: prepConcurrency,
+        onProgress: (value) => progress.update('Preparing photos', value),
+      });
+      progress.endLine();
+      prepFiles.push(...prepared.prepFiles);
+      if (prepared.preparedByKey.size > 0) {
+        inputProps.photos = (inputProps.photos ?? []).map((clip) => {
+          if (!isFilmPhotoClip(clip)) return clip;
+          const filmKey = clip.film && clip.film.strength > 0 ? JSON.stringify(clip.film) : '';
+          const entry = prepared.preparedByKey.get(`${clip.src}\0${filmKey}`);
+          if (!entry) return clip;
+          return {
+            ...clip,
+            renderSrc: entry.url,
+            ...(entry.predeveloped && clip.film ? {
+              film: {
+                ...clip.film,
+                predeveloped: true,
+                predevelopedSize: {width: entry.width, height: entry.height},
+              },
+            } : {}),
+          };
+        });
+      }
+    }
+
+    let audioPreNormalized = false;
+    if (!flags.draft && inputProps.meta?.audio) {
+      const audioAbsPath = path.join(publicDir, inputProps.meta.audio);
+      const audioPrep = prepareNormalizedAudio(audioAbsPath, {runtime: sourceRuntimeLayout});
+      if (audioPrep.status === 'normalized' && audioPrep.prepFile) {
+        inputProps.meta = {...inputProps.meta, renderAudio: audioPrep.url};
+        prepFiles.push(audioPrep.prepFile);
+        audioPreNormalized = true;
+        term.detail(audioPrep.cached
+          ? '音频响度已命中缓存'
+          : `源音频响度已预归一: ${audioPrep.measured.toFixed(1)} → ${TARGET_LUFS} LUFS`);
+      } else if (audioPrep.status === 'already-ok') {
+        audioPreNormalized = true;
+        term.detail(`源音频响度已符合目标 (${audioPrep.measured.toFixed(1)} LUFS)`);
+      }
+    }
+
     const bundled = await bundleRenderer(publicDir, {
+      prepFiles,
       onProgress: (value) => progress.update('Bundling code', value),
     });
     cleanup = bundled.cleanup;
@@ -443,11 +510,12 @@ const main = async () => {
       }
     }
     progress.update('Encoding video', 1);
-    if (!flags.draft) {
+    if (!flags.draft && !audioPreNormalized) {
       term.start('检查成片响度');
       normalizeLoudness(partialOutputPath);
+    } else if (flags.draft) {
+      term.detail('草稿模式: 跳过响度归一');
     }
-    else term.detail('草稿模式: 跳过响度归一');
     if (flags.photoCaption && captionSources.length > 0) {
       assertUnchangedSources(publicDir, captionSources, loadCaptionCache(captionsPathFor(publicDir)));
     }
